@@ -111,12 +111,41 @@ export const LoginForm = () => {
                 progress_activity
               </span>
             ) : (
-              <>
-                <span>Sign In</span>
-              </>
+              <span>Sign In</span>
             )}
           </button>
         </form>
+
+        {/* Quick Demo Role Switcher */}
+        <div className="mt-6 pt-5 border-t border-outline-variant/30 flex flex-col gap-2 relative z-10">
+          <p className="text-[11px] font-semibold text-text-muted text-center uppercase tracking-wider">
+            Quick Demo Sign In
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                authService.loginAsStudent();
+                router.push('/student/dashboard');
+              }}
+              className="px-3 py-2 text-xs font-semibold rounded-lg bg-surface-container-high hover:bg-surface-container-highest text-text-main flex items-center justify-center gap-1.5 transition-colors cursor-pointer border border-outline-variant/30"
+            >
+              <span className="material-symbols-outlined text-[15px] text-primary">person</span>
+              <span>Student</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                authService.loginAsProfessor();
+                router.push('/professor/dashboard');
+              }}
+              className="px-3 py-2 text-xs font-semibold rounded-lg bg-primary-container/20 hover:bg-primary-container/30 text-primary flex items-center justify-center gap-1.5 transition-colors cursor-pointer border border-primary/20"
+            >
+              <span className="material-symbols-outlined text-[15px] text-primary">psychology</span>
+              <span>Professor</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Footer link */}

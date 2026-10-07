@@ -92,6 +92,18 @@ export const Sidebar = ({ onCloseMobile }) => {
         </Link>
       </div>
 
+      {/* Quick Switch to Professor View */}
+      <div className="px-1 mb-3">
+        <Link
+          href="/professor/dashboard"
+          onClick={onCloseMobile}
+          className="w-full bg-surface-container-high hover:bg-surface-container-highest text-text-main py-2 rounded-xl text-xs font-medium flex items-center justify-center gap-2 border border-outline-variant/30 transition-all cursor-pointer"
+        >
+          <span className="material-symbols-outlined text-[16px] text-primary">psychology</span>
+          <span>Professor Portal</span>
+        </Link>
+      </div>
+
       {/* Footer Links */}
       <div className="mt-auto border-t border-outline-variant/30 pt-4 flex flex-col gap-1">
         <Link

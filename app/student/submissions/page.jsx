@@ -4,27 +4,37 @@ import React, { useEffect, useState } from 'react';
 import { AppShell } from '@/components/layout/AppShell';
 import { SubmissionTable } from '@/components/submissions/SubmissionTable';
 import { submissionService } from '@/lib/services/submissionService';
+import { regradeService } from '@/lib/services/regradeService';
+import { authService } from '@/lib/services/authService';
 import { LoadingState, EmptyState } from '@/components/ui/States';
+import { RegradeModal } from '@/components/regrade/RegradeModal';
 
 export default function StudentSubmissionsPage() {
   const [submissions, setSubmissions] = useState([]);
+  const [regrades, setRegrades] = useState([]);
+  const [selectedRegradeSub, setSelectedRegradeSub] = useState(null);
   const [filterCourse, setFilterCourse] = useState('ALL');
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [search, setSearch] = useState('');
   const [isLoading, setIsLoading] = useState(true);
 
-  useEffect(() => {
-    async function loadSubmissions() {
-      try {
-        const list = await submissionService.getAllSubmissions();
-        setSubmissions(list);
-      } catch (err) {
-        console.error('Failed to load submissions', err);
-      } finally {
-        setIsLoading(false);
-      }
+  const loadData = async () => {
+    try {
+      const [list, rList] = await Promise.all([
+        submissionService.getAllSubmissions(),
+        regradeService.getAllRegradeRequests(),
+      ]);
+      setSubmissions(list);
+      setRegrades(rList);
+    } catch (err) {
+      console.error('Failed to load submissions', err);
+    } finally {
+      setIsLoading(false);
     }
-    loadSubmissions();
+  };
+
+  useEffect(() => {
+    loadData();
   }, []);
 
   const courses = Array.from(new Set(submissions.map((s) => s.courseCode)));
@@ -109,9 +119,27 @@ export default function StudentSubmissionsPage() {
             }}
           />
         ) : (
-          <SubmissionTable submissions={filtered} />
+          <SubmissionTable
+            submissions={filtered}
+            regrades={regrades}
+            onRequestRegrade={(sub) => setSelectedRegradeSub(sub)}
+          />
         )}
       </div>
+
+      {selectedRegradeSub && (
+        <RegradeModal
+          isOpen={Boolean(selectedRegradeSub)}
+          onClose={() => setSelectedRegradeSub(null)}
+          submissionId={selectedRegradeSub.id}
+          studentId={selectedRegradeSub.studentId}
+          problemTitle={selectedRegradeSub.problemTitle}
+          onSubmitted={(newReg) => {
+            setRegrades((prev) => [newReg, ...prev]);
+            setSelectedRegradeSub(null);
+          }}
+        />
+      )}
     </AppShell>
   );
 }

@@ -38,6 +38,7 @@ export const RegradeModal = ({
       const result = await regradeService.createRegradeRequest({
         submissionId,
         studentId,
+        problemTitle,
         subject: subject.trim(),
         comment: comment.trim(),
       });
