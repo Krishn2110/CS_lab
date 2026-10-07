@@ -28,16 +28,16 @@ export const Modal = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-black/40 backdrop-blur-sm transition-opacity"
+        className="fixed inset-0 bg-black/50 backdrop-blur-sm transition-opacity"
         onClick={onClose}
       />
 
       {/* Modal Dialog */}
       <div
-        className={`relative w-full ${maxWidthStyles[maxWidth]} bg-surface rounded-2xl shadow-2xl border border-white/60 p-6 z-10 overflow-hidden animate-in fade-in zoom-in-95 duration-150`}
+        className={`relative w-full ${maxWidthStyles[maxWidth]} max-h-[90vh] flex flex-col bg-surface rounded-2xl shadow-2xl border border-outline-variant/40 p-4 sm:p-6 z-10 overflow-y-auto animate-in fade-in zoom-in-95 duration-150 my-auto`}
       >
         <div className="flex items-start justify-between pb-3 border-b border-surface-variant/40 mb-4">
           <div>

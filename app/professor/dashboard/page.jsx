@@ -182,14 +182,19 @@ export default function ProfessorDashboardPage() {
           <div className="flex flex-col gap-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 className="font-display font-bold text-lg text-text-main flex items-center gap-2">
-                  <span>Submissions Awaiting Grade Approval</span>
-                  {pendingSubmissions.length > 0 && (
-                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                      {pendingSubmissions.length} Action Needed
-                    </span>
-                  )}
-                </h2>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="font-display font-bold text-lg text-text-main flex items-center gap-2">
+                    <span>Submissions Awaiting Grade Approval</span>
+                    {pendingSubmissions.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                        {pendingSubmissions.length} Action Needed
+                      </span>
+                    )}
+                  </h2>
+                  <span className="text-[10px] text-text-muted font-normal md:hidden">
+                    (Swipe table →)
+                  </span>
+                </div>
                 <p className="text-xs text-text-muted mt-0.5">
                   These submissions have been graded by TAs or the automated evaluation engine.
                   Students cannot see marks until you approve them.
@@ -197,14 +202,16 @@ export default function ProfessorDashboardPage() {
               </div>
 
               {pendingSubmissions.length > 0 && (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  icon="task_alt"
-                  onClick={handleBatchApprove}
-                >
-                  Approve All ({pendingSubmissions.length})
-                </Button>
+                <div className="shrink-0">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    icon="task_alt"
+                    onClick={handleBatchApprove}
+                  >
+                    Approve All ({pendingSubmissions.length})
+                  </Button>
+                </div>
               )}
             </div>
 
@@ -220,17 +227,17 @@ export default function ProfessorDashboardPage() {
               </Card>
             ) : (
               <Card className="overflow-hidden p-0 border border-outline-variant/30">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
+                <div className="overflow-x-auto w-full">
+                  <table className="w-full min-w-[780px] text-left border-collapse">
                     <thead>
                       <tr className="bg-surface-container-low border-b border-outline-variant/30 text-[11px] font-semibold text-text-muted uppercase tracking-wider">
-                        <th className="py-3 px-4">Student</th>
-                        <th className="py-3 px-4">Course & Lab</th>
-                        <th className="py-3 px-4">Problem</th>
-                        <th className="py-3 px-4">Tests Passed</th>
-                        <th className="py-3 px-4">Grade</th>
-                        <th className="py-3 px-4">Graded By</th>
-                        <th className="py-3 px-4 text-right">Actions</th>
+                        <th className="py-3 px-4 min-w-[140px]">Student</th>
+                        <th className="py-3 px-4 min-w-[140px]">Course & Lab</th>
+                        <th className="py-3 px-4 min-w-[140px]">Problem</th>
+                        <th className="py-3 px-4 min-w-[110px]">Tests Passed</th>
+                        <th className="py-3 px-4 min-w-[90px]">Grade</th>
+                        <th className="py-3 px-4 min-w-[110px]">Graded By</th>
+                        <th className="py-3 px-4 min-w-[160px] text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-outline-variant/20 text-xs">
@@ -330,10 +337,6 @@ export default function ProfessorDashboardPage() {
                     <div className="flex items-start justify-between mb-3">
                       <span className="px-2.5 py-1 rounded-lg bg-primary-container text-on-primary-container font-mono font-bold text-xs">
                         {course.code}
-                      </span>
-                      <span className="text-[11px] font-semibold text-text-muted flex items-center gap-1">
-                        <span className="material-symbols-outlined text-[14px]">room</span>
-                        <span>{course.room}</span>
                       </span>
                     </div>
 

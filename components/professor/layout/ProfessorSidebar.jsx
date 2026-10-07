@@ -75,21 +75,34 @@ export const ProfessorSidebar = ({ onCloseMobile }) => {
   return (
     <aside className="flex flex-col h-screen w-64 bg-surface border-r border-outline-variant/30 shadow-sm py-6 px-4 z-40 select-none">
       {/* Brand Header matching Stitch */}
-      <div className="flex items-center gap-3 px-2 mb-6">
-        <div className="w-10 h-10 rounded-xl bg-primary text-on-primary flex items-center justify-center shadow-md font-bold">
-          <span className="material-symbols-outlined text-[22px]">psychology</span>
-        </div>
-        <div className="flex flex-col">
-          <div className="flex items-center gap-1.5">
-            <span className="font-display font-bold text-base text-primary leading-tight">
-              CS_LAB
-            </span>
-            <span className="text-[9px] uppercase tracking-wider font-bold px-1.5 py-0.5 rounded bg-primary-fixed text-on-primary-fixed">
-              Faculty
-            </span>
+      <div className="flex items-center justify-between px-2 mb-6">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-primary text-on-primary flex items-center justify-center shadow-md font-bold shrink-0">
+            <span className="material-symbols-outlined text-[22px]">psychology</span>
           </div>
-          <span className="text-[11px] text-text-muted font-medium">Instructor Portal</span>
+          <div className="flex flex-col">
+            <div className="flex items-center gap-1.5">
+              <span className="font-display font-bold text-base text-primary leading-tight">
+                CS_LAB
+              </span>
+              <span className="text-[9px] uppercase tracking-wider font-bold px-1.5 py-0.5 rounded bg-primary-fixed text-on-primary-fixed">
+                Faculty
+              </span>
+            </div>
+            <span className="text-[11px] text-text-muted font-medium">Department of CS</span>
+          </div>
         </div>
+
+        {/* Mobile Close Button */}
+        {onCloseMobile && (
+          <button
+            onClick={onCloseMobile}
+            className="md:hidden p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-container-high transition-colors"
+            aria-label="Close menu"
+          >
+            <span className="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        )}
       </div>
 
       {/* Navigation Links */}
@@ -144,17 +157,6 @@ export const ProfessorSidebar = ({ onCloseMobile }) => {
           <span className="material-symbols-outlined text-[18px]">add_circle</span>
           <span>Create Lab Assignment</span>
         </Link>
-      </div>
-
-      {/* Quick Switch to Student View */}
-      <div className="px-1 mb-3">
-        <button
-          onClick={handleSwitchToStudent}
-          className="w-full bg-surface hover:bg-surface-container-high text-text-main py-2.5 px-3.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 border border-outline-variant/50 shadow-xs transition-all cursor-pointer hover:border-primary/30"
-        >
-          <span className="material-symbols-outlined text-[17px] text-primary">swap_horiz</span>
-          <span>Switch to Student View</span>
-        </button>
       </div>
 
       {/* Footer Links */}

@@ -187,7 +187,7 @@ function ProfessorGradingContent() {
           </div>
 
           {/* Filter Bar */}
-          <div className="flex flex-col md:flex-row items-center justify-between gap-4 p-4 bg-surface rounded-2xl border border-outline-variant/30 shadow-xs">
+          <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 p-3.5 sm:p-4 bg-surface rounded-2xl border border-outline-variant/30 shadow-xs">
             <div className="w-full md:w-80">
               <Input
                 placeholder="Search by student, problem, or course..."
@@ -197,7 +197,7 @@ function ProfessorGradingContent() {
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full md:w-auto">
               <select
                 value={selectedCourse}
                 onChange={(e) => setSelectedCourse(e.target.value)}
@@ -232,8 +232,8 @@ function ProfessorGradingContent() {
 
           {/* Submissions Table */}
           <Card className="overflow-hidden p-0 border border-outline-variant/30 shadow-xs rounded-2xl">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+            <div className="overflow-x-auto w-full">
+              <table className="w-full min-w-[960px] text-left border-collapse">
                 <thead>
                   <tr className="bg-surface-container-low/80 border-b border-outline-variant/30 text-[11px] font-bold text-text-muted uppercase tracking-wider">
                     <th className="py-3.5 px-4 min-w-[210px]">Student</th>

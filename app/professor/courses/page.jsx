@@ -107,10 +107,6 @@ export default function ProfessorCoursesPage() {
                           {course.term}
                         </span>
                       </div>
-                      <span className="text-xs font-medium text-text-muted flex items-center gap-1">
-                        <span className="material-symbols-outlined text-[16px]">meeting_room</span>
-                        <span>{course.room}</span>
-                      </span>
                     </div>
 
                     {/* Course Title & Description */}

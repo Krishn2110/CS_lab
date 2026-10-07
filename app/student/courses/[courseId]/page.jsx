@@ -85,7 +85,6 @@ export default function CourseDetailPage({ params }) {
                 {course.code}
               </span>
               <span className="text-xs text-text-muted">{course.term}</span>
-              <span className="text-xs text-text-muted">• {course.room || 'Lab Hall B'}</span>
             </div>
             <h2 className="font-display font-bold text-2xl text-text-main">
               {course.title}

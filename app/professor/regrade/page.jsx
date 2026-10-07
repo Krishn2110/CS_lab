@@ -147,15 +147,15 @@ export default function ProfessorRegradePage() {
           </div>
 
           {/* Filter Bar */}
-          <div className="flex items-center justify-between p-4 bg-surface rounded-2xl border border-outline-variant/30">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 sm:p-4 bg-surface rounded-2xl border border-outline-variant/30">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
               <span className="text-xs font-semibold text-text-muted">Filter by Status:</span>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 {['ALL', 'OPEN', 'RESOLVED', 'REJECTED'].map((st) => (
                   <button
                     key={st}
                     onClick={() => setSelectedStatus(st)}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer border ${
+                    className={`px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer border ${
                       selectedStatus === st
                         ? 'bg-primary text-on-primary border-primary shadow-xs'
                         : 'bg-surface text-text-muted hover:text-text-main hover:bg-surface-container-high border-outline-variant/40'
@@ -185,7 +185,7 @@ export default function ProfessorRegradePage() {
                 return (
                   <Card
                     key={req.id}
-                    className="p-5 flex flex-col md:flex-row md:items-start justify-between gap-6 hover:border-primary/40 transition-colors"
+                    className="p-4 sm:p-5 flex flex-col md:flex-row md:items-start justify-between gap-4 md:gap-6 hover:border-primary/40 transition-colors"
                   >
                     <div className="flex-1">
                       <div className="flex items-center gap-2 mb-2">

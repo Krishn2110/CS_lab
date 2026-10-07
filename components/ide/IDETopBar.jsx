@@ -15,7 +15,7 @@ export const IDETopBar = ({
   isSubmitting,
 }) => {
   return (
-    <div className="glass-panel sticky top-0 z-20 flex items-center justify-between px-4 py-2.5 shadow-xs border-b border-surface-variant/50 select-none">
+    <div className="glass-panel sticky top-0 z-20 flex flex-wrap sm:flex-nowrap items-center justify-between px-3 sm:px-4 py-2 sm:py-2.5 gap-2 shadow-xs border-b border-surface-variant/50 select-none">
       {/* Left: Navigation and Language Select */}
       <div className="flex items-center gap-3">
         <Link

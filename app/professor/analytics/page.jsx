@@ -170,8 +170,8 @@ export default function ProfessorAnalyticsPage() {
               Identifies coding challenges where students frequently fail test cases or trigger time limit errors.
             </p>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
+            <div className="overflow-x-auto w-full">
+              <table className="w-full min-w-[700px] text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-surface-container-low border-b border-outline-variant/30 text-[11px] font-semibold text-text-muted uppercase tracking-wider">
                     <th className="py-3 px-4">Problem</th>

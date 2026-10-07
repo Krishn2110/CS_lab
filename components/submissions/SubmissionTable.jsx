@@ -70,7 +70,7 @@ export const SubmissionTable = ({ submissions, regrades = [], onRequestRegrade }
   };
 
   return (
-    <div className="glass-card rounded-2xl border border-outline-variant/30">
+    <div className="glass-card rounded-2xl border border-outline-variant/30 overflow-hidden w-full">
       <Table>
         <TableHeader>
           <tr>

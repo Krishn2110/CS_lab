@@ -31,7 +31,7 @@ export const CourseCard = ({ course }) => {
             {course.title}
           </h3>
           <p className="text-xs text-text-muted mt-0.5">
-            {course.instructor} • {course.room || 'Main Lab'}
+            {course.instructor}
           </p>
         </div>
 
@@ -47,7 +47,7 @@ export const CourseCard = ({ course }) => {
       </div>
 
       {/* Donut Metric Subcard matching Stitch */}
-      <div className="flex items-center justify-between p-3.5 rounded-xl bg-surface-container-lowest/60 border border-outline-variant/20">
+      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 p-3.5 rounded-xl bg-surface-container-lowest/60 border border-outline-variant/20">
         <div className="relative flex items-center justify-center">
           <svg className="w-13 h-13 -rotate-90" viewBox="0 0 36 36">
             <circle

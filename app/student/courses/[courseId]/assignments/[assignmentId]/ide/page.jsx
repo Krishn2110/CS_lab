@@ -142,19 +142,58 @@ export default function OnlineIDEPage({ params }) {
     );
   }
 
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
   return (
-    <div className="h-screen overflow-hidden flex bg-background text-text-main font-body">
-      {/* SideNavBar matching Stitch */}
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex bg-background text-text-main font-body w-full overflow-x-hidden">
+      {/* Desktop Sidebar */}
       <div className="hidden md:flex fixed left-0 top-0 h-screen w-64 z-30">
         <Sidebar />
       </div>
 
-      {/* Main Workspace (zero scroll container) */}
-      <main className="flex-1 ml-0 md:ml-64 flex flex-col h-screen bg-background overflow-hidden p-4 md:p-6 gap-4">
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="md:hidden fixed inset-0 z-50 flex">
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-hidden="true"
+          />
+          <div className="relative w-72 max-w-[85vw] bg-surface h-full shadow-2xl z-10 animate-in slide-in-from-left duration-200">
+            <Sidebar onCloseMobile={() => setMobileMenuOpen(false)} />
+          </div>
+        </div>
+      )}
+
+      {/* Main Workspace */}
+      <main className="flex-1 ml-0 md:ml-64 flex flex-col min-h-screen lg:h-screen bg-background overflow-y-auto lg:overflow-hidden p-3 sm:p-4 md:p-6 gap-3 sm:gap-4 w-full min-w-0">
+        {/* Mobile Header Bar with back link & drawer trigger */}
+        <div className="flex md:hidden items-center justify-between pb-2 border-b border-outline-variant/30">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setMobileMenuOpen(true)}
+              className="p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-container-high transition-colors"
+              aria-label="Toggle navigation menu"
+            >
+              <span className="material-symbols-outlined text-[22px]">menu</span>
+            </button>
+            <span className="font-display font-bold text-sm text-primary">
+              {course.code} • IDE
+            </span>
+          </div>
+          <Link
+            href={`/student/courses/${course.id}`}
+            className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"
+          >
+            <span>Exit IDE</span>
+            <span className="material-symbols-outlined text-[14px]">logout</span>
+          </Link>
+        </div>
+
         {/* Multi-Problem Switcher Bar */}
         {problems.length > 1 && (
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 shrink-0 select-none">
-            <span className="text-xs font-semibold text-text-muted mr-1">Problems:</span>
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 shrink-0 select-none w-full">
+            <span className="text-xs font-semibold text-text-muted mr-1 shrink-0">Problems:</span>
             {problems.map((prob) => {
               const isSelected = prob.id === currentProblem.id;
               return (
@@ -178,14 +217,14 @@ export default function OnlineIDEPage({ params }) {
         )}
 
         {/* Top Split: Problem Description & Code Editor */}
-        <div className="flex-1 flex flex-col lg:flex-row gap-4 min-h-0 overflow-hidden">
+        <div className="flex-1 flex flex-col lg:flex-row gap-4 min-h-0">
           {/* Left Pane: Problem Description */}
-          <section className="flex-1 min-h-[250px] lg:min-h-0 h-full overflow-hidden">
+          <section className="flex-1 min-h-[280px] lg:min-h-0 h-auto lg:h-full overflow-hidden">
             <ProblemDescriptionPanel problem={currentProblem} />
           </section>
 
           {/* Right Pane: IDE Code Editor */}
-          <section className="flex-1 min-h-[300px] lg:min-h-0 flex flex-col h-full bg-surface rounded-xl shadow-xs border border-surface-variant/70 overflow-hidden relative">
+          <section className="flex-1 min-h-[360px] lg:min-h-0 flex flex-col h-auto lg:h-full bg-surface rounded-xl shadow-xs border border-surface-variant/70 overflow-hidden relative">
             <IDETopBar
               courseId={course.id}
               assignmentId={assignment.id}
@@ -197,7 +236,7 @@ export default function OnlineIDEPage({ params }) {
               isRunning={isRunning}
               isSubmitting={isSubmitting}
             />
-            <div className="flex-1 min-h-0 relative">
+            <div className="flex-1 min-h-[280px] lg:min-h-0 relative">
               <MonacoCodeEditor
                 language={selectedLanguage}
                 code={code}

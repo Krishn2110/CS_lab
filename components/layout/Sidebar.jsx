@@ -37,20 +37,33 @@ export const Sidebar = ({ onCloseMobile }) => {
   return (
     <aside className="flex flex-col h-screen w-64 bg-surface border-r border-outline-variant/30 shadow-sm py-6 px-4 z-40 select-none">
       {/* Brand Header matching Stitch */}
-      <div className="flex items-center gap-3 px-2 mb-6">
-        <div className="w-10 h-10 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center shadow-inner font-bold">
-          <span className="material-symbols-outlined text-[22px]">school</span>
+      <div className="flex items-center justify-between px-2 mb-6">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center shadow-inner font-bold shrink-0">
+            <span className="material-symbols-outlined text-[22px]">school</span>
+          </div>
+          <div className="flex flex-col">
+            <span className="font-display font-bold text-base text-primary leading-tight">
+              CS_LAB
+            </span>
+            <span className="text-[11px] text-text-muted font-medium">Department of CS</span>
+          </div>
         </div>
-        <div className="flex flex-col">
-          <span className="font-display font-bold text-base text-primary leading-tight">
-            CS_LAB
-          </span>
-          <span className="text-[11px] text-text-muted font-medium">Department of CS</span>
-        </div>
+
+        {/* Mobile Close Button */}
+        {onCloseMobile && (
+          <button
+            onClick={onCloseMobile}
+            className="md:hidden p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-container-high transition-colors"
+            aria-label="Close menu"
+          >
+            <span className="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        )}
       </div>
 
       {/* Navigation Links */}
-      <nav className="flex-1 flex flex-col gap-1.5">
+      <nav className="flex-1 flex flex-col gap-1.5 overflow-y-auto">
         {navItems.map((item) => {
           const isActive = item.matchExact
             ? pathname === item.href
@@ -89,18 +102,6 @@ export const Sidebar = ({ onCloseMobile }) => {
         >
           <span className="material-symbols-outlined text-[16px]">code</span>
           <span>Open Online IDE</span>
-        </Link>
-      </div>
-
-      {/* Quick Switch to Professor View */}
-      <div className="px-1 mb-3">
-        <Link
-          href="/professor/dashboard"
-          onClick={onCloseMobile}
-          className="w-full bg-surface-container-high hover:bg-surface-container-highest text-text-main py-2 rounded-xl text-xs font-medium flex items-center justify-center gap-2 border border-outline-variant/30 transition-all cursor-pointer"
-        >
-          <span className="material-symbols-outlined text-[16px] text-primary">psychology</span>
-          <span>Professor Portal</span>
         </Link>
       </div>
 

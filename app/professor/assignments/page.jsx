@@ -76,7 +76,7 @@ export default function ProfessorAssignmentsPage() {
       >
         <div className="flex flex-col gap-6">
           {/* Filters Bar */}
-          <div className="flex flex-col md:flex-row items-center justify-between gap-4 p-4 bg-surface rounded-2xl border border-outline-variant/30 shadow-xs">
+          <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 p-3.5 sm:p-4 bg-surface rounded-2xl border border-outline-variant/30 shadow-xs">
             <div className="w-full md:w-80">
               <Input
                 placeholder="Search labs by title or keyword..."
@@ -86,7 +86,7 @@ export default function ProfessorAssignmentsPage() {
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full md:w-auto">
               {/* Course Filter */}
               <select
                 value={selectedCourse}

@@ -75,7 +75,7 @@ export default function ProfessorCourseDetailPage({ params }) {
     <ProfessorRoleGuard>
       <ProfessorAppShell
         title={`${course.code}: ${course.title}`}
-        subtitle={`${course.term} • ${course.room} • ${course.department}`}
+        subtitle={`${course.term} • ${course.department}`}
         actions={
           <div className="flex items-center gap-2">
             <Link href={`/professor/assignments/new?courseId=${course.id}`}>
@@ -251,8 +251,8 @@ export default function ProfessorCourseDetailPage({ params }) {
                 </Button>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
+              <div className="overflow-x-auto w-full">
+                <table className="w-full min-w-[700px] text-left border-collapse">
                   <thead>
                     <tr className="bg-surface-container-low/50 border-b border-outline-variant/30 text-[11px] font-semibold text-text-muted uppercase tracking-wider">
                       <th className="py-3 px-4">Student</th>

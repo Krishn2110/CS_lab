@@ -134,7 +134,7 @@ export default function StudentDashboardPage() {
                           {course.code}: {course.title}
                         </div>
                         <span className="text-[11px] text-text-muted">
-                          {course.instructor} • {course.room || 'Lab Hall B'}
+                          {course.instructor}
                         </span>
                       </div>
                     </div>
@@ -152,9 +152,14 @@ export default function StudentDashboardPage() {
           {/* Right Column: Recent Assignments & Submissions */}
           <div className="lg:col-span-2 flex flex-col gap-3">
             <div className="flex justify-between items-center px-1">
-              <h2 className="font-display font-semibold text-base text-text-main">
-                Recent Lab Submissions
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="font-display font-semibold text-base text-text-main">
+                  Recent Lab Submissions
+                </h2>
+                <span className="text-[10px] text-text-muted font-normal md:hidden">
+                  (Swipe table →)
+                </span>
+              </div>
               <Link
                 href="/student/submissions"
                 className="text-xs font-semibold text-primary hover:underline"
@@ -164,15 +169,15 @@ export default function StudentDashboardPage() {
             </div>
 
             <div className="glass-card rounded-2xl overflow-hidden border border-outline-variant/30">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
+              <div className="overflow-x-auto w-full">
+                <table className="w-full min-w-[620px] text-left border-collapse">
                   <thead>
                     <tr className="bg-surface-container-lowest/70 border-b border-outline-variant/30 text-[11px] font-semibold text-text-muted uppercase tracking-wider">
-                      <th className="py-3.5 px-4">Assignment & Problem</th>
-                      <th className="py-3.5 px-3">Course</th>
-                      <th className="py-3.5 px-3">Result</th>
-                      <th className="py-3.5 px-4">Status</th>
-                      <th className="py-3.5 px-4 text-right">Actions</th>
+                      <th className="py-3.5 px-4 min-w-[180px]">Assignment & Problem</th>
+                      <th className="py-3.5 px-3 min-w-[80px]">Course</th>
+                      <th className="py-3.5 px-3 min-w-[90px]">Result</th>
+                      <th className="py-3.5 px-4 min-w-[130px]">Status</th>
+                      <th className="py-3.5 px-4 text-right min-w-[140px]">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-outline-variant/20 text-xs">

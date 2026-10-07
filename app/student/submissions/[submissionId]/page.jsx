@@ -79,7 +79,7 @@ export default function SubmissionDetailPage({ params }) {
         />
 
         {/* Top Header Card */}
-        <div className="glass-card rounded-2xl p-6 border border-outline-variant/30 flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <div className="glass-card rounded-2xl p-4 sm:p-6 border border-outline-variant/30 flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6">
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2.5">
               <span className="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-primary text-on-primary">
