@@ -45,7 +45,7 @@ export const RegradeModal = ({
       setSuccess(true);
       if (onSubmitted) onSubmitted(result);
     } catch (err) {
-      setError('Failed to submit regrade request. Please try again.');
+      setError(err?.message || 'Failed to submit regrade request. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -77,7 +77,7 @@ export const RegradeModal = ({
           </h4>
           <p className="text-xs text-text-muted max-w-sm mb-6">
             Your request has been filed locally and assigned status <strong>OPEN</strong>. The course
-            staff will review your comments.
+            staff will review your comments. Note: Your single allowed regrade request (threshold: 1) has now been used.
           </p>
           <Button variant="primary" size="md" onClick={handleClose}>
             Done
@@ -85,6 +85,16 @@ export const RegradeModal = ({
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          {/* Threshold Policy Banner */}
+          <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl flex items-start gap-2.5 text-xs text-amber-900">
+            <span className="material-symbols-outlined text-amber-600 text-[18px] shrink-0 mt-0.5">
+              info
+            </span>
+            <div>
+              <span className="font-bold">Regrade Limit (Threshold: 1 request):</span> You are allowed a maximum of <strong>1</strong> regrade request for this submission. Once submitted, you cannot file another request.
+            </div>
+          </div>
+
           <Input
             label="Subject"
             placeholder="e.g. Edge case handling deduction query"

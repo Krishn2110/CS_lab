@@ -124,11 +124,21 @@ export const SubmissionTable = ({ submissions, regrades = [], onRequestRegrade }
                         type="button"
                         onClick={() => onRequestRegrade(sub)}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-primary text-on-primary hover:bg-primary/90 text-xs font-semibold shadow-xs transition-all cursor-pointer whitespace-nowrap"
-                        title="Request formal regrade for this submission"
+                        title="Request formal regrade for this submission (Threshold: 1 request)"
                       >
                         <span className="material-symbols-outlined text-[14px]">rate_review</span>
-                        <span>Request Regrade</span>
+                        <span>Request Regrade (1 Allowed)</span>
                       </button>
+                    )}
+
+                    {sub.status === 'VISIBLE_TO_STUDENT' && regrade && (
+                      <span
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface-container-high border border-outline-variant/30 text-[11px] font-medium text-text-muted whitespace-nowrap"
+                        title="Maximum regrade threshold (1 request) reached"
+                      >
+                        <span className="material-symbols-outlined text-[13px] text-amber-600">lock</span>
+                        <span>Limit Reached (1/1)</span>
+                      </span>
                     )}
 
                     <Link

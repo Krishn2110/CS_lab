@@ -12,6 +12,8 @@ import { courseService } from '@/lib/services/courseService';
 import { assignmentService } from '@/lib/services/assignmentService';
 import { submissionService } from '@/lib/services/submissionService';
 import { regradeService } from '@/lib/services/regradeService';
+import { AVAILABLE_TAS } from '@/lib/mock-data/users';
+import { SubmissionInspectionCard } from '@/components/submissions/SubmissionInspectionCard';
 
 export default function ProfessorDashboardPage() {
   const [loading, setLoading] = useState(true);
@@ -20,6 +22,7 @@ export default function ProfessorDashboardPage() {
   const [pendingSubmissions, setPendingSubmissions] = useState([]);
   const [regrades, setRegrades] = useState([]);
   const [actionSuccess, setActionSuccess] = useState('');
+  const [expandedSubId, setExpandedSubId] = useState(null);
 
   useEffect(() => {
     async function loadData() {
@@ -42,6 +45,19 @@ export default function ProfessorDashboardPage() {
     }
     loadData();
   }, []);
+
+  const handleAssignTA = async (subId, taName) => {
+    try {
+      await submissionService.assignTAGrader(subId, taName);
+      setPendingSubmissions((prev) =>
+        prev.map((s) => (s.id === subId ? { ...s, gradedBy: taName } : s))
+      );
+      setActionSuccess(`Assigned grading for submission to ${taName}`);
+      setTimeout(() => setActionSuccess(''), 3000);
+    } catch (err) {
+      console.error('Failed to assign TA', err);
+    }
+  };
 
   const handleQuickApprove = async (subId) => {
     try {
@@ -236,71 +252,102 @@ export default function ProfessorDashboardPage() {
                         <th className="py-3 px-4 min-w-[140px]">Problem</th>
                         <th className="py-3 px-4 min-w-[110px]">Tests Passed</th>
                         <th className="py-3 px-4 min-w-[90px]">Grade</th>
-                        <th className="py-3 px-4 min-w-[110px]">Graded By</th>
-                        <th className="py-3 px-4 min-w-[160px] text-right">Actions</th>
+                        <th className="py-3 px-4 min-w-[150px]">Graded By / TA</th>
+                        <th className="py-3 px-4 min-w-[220px] text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-outline-variant/20 text-xs">
                       {pendingSubmissions.map((sub) => (
-                        <tr
-                          key={sub.id}
-                          className="hover:bg-surface-container-high/40 transition-colors"
-                        >
-                          <td className="py-3.5 px-4 font-semibold text-text-main">
-                            <div className="flex flex-col">
-                              <span>{sub.studentName || 'Alex Mercer'}</span>
-                              <span className="text-[10px] text-text-muted font-normal">
-                                {sub.studentEmail || 'alex.mercer@university.edu'}
-                              </span>
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <div className="flex flex-col">
-                              <span className="font-semibold text-primary">{sub.courseCode}</span>
-                              <span className="text-[11px] text-text-muted truncate max-w-[200px]">
-                                {sub.assignmentTitle}
-                              </span>
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4 font-medium text-text-main">
-                            {sub.problemTitle}
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-emerald-700">
-                                {sub.passedTests}/{sub.totalTests}
-                              </span>
-                              <span className="text-[10px] text-text-muted">
-                                ({sub.hiddenTestsPassed || 0} hidden passed)
-                              </span>
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4 font-mono font-semibold text-sm text-text-main">
-                            {sub.marksAwarded !== null && sub.marksAwarded !== undefined
-                              ? `${sub.marksAwarded}/${sub.maxMarks}`
-                              : '—'}
-                          </td>
-                          <td className="py-3.5 px-4 text-text-muted">
-                            {sub.gradedBy || 'Auto Grader'}
-                          </td>
-                          <td className="py-3.5 px-4 text-right">
-                            <div className="flex items-center justify-end gap-2">
-                              <Link href={`/professor/grading/${sub.id}`}>
-                                <Button size="sm" variant="secondary" icon="visibility">
-                                  Review
-                                </Button>
-                              </Link>
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                icon="check"
-                                onClick={() => handleQuickApprove(sub.id)}
+                        <React.Fragment key={sub.id}>
+                          <tr className="hover:bg-surface-container-high/40 transition-colors">
+                            <td className="py-3.5 px-4 font-semibold text-text-main">
+                              <div className="flex flex-col">
+                                <span>{sub.studentName || 'Alex Mercer'}</span>
+                                <span className="text-[10px] text-text-muted font-normal">
+                                  {sub.studentEmail || 'alex.mercer@university.edu'}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <div className="flex flex-col">
+                                <span className="font-semibold text-primary">{sub.courseCode}</span>
+                                <span className="text-[11px] text-text-muted truncate max-w-[200px]">
+                                  {sub.assignmentTitle}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4 font-medium text-text-main">
+                              {sub.problemTitle}
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-semibold text-emerald-700">
+                                  {sub.passedTests}/{sub.totalTests}
+                                </span>
+                                <span className="text-[10px] text-text-muted">
+                                  ({sub.hiddenTestsPassed || 0} hidden passed)
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4 font-mono font-semibold text-sm text-text-main">
+                              {sub.marksAwarded !== null && sub.marksAwarded !== undefined
+                               ? `${sub.marksAwarded}/${sub.maxMarks}`
+                                : '—'}
+                            </td>
+                            <td className="py-3.5 px-4 text-text-muted">
+                              <select
+                                value={sub.gradedBy || 'Auto Grader'}
+                                onChange={(e) => handleAssignTA(sub.id, e.target.value)}
+                                className="px-2.5 py-1 bg-surface border border-outline-variant/40 rounded-lg text-xs font-semibold text-text-main outline-none focus:ring-1 focus:ring-primary cursor-pointer max-w-[150px] truncate shadow-xs"
+                                title="Assign a TA of your choice for this submission"
                               >
-                                Approve
-                              </Button>
-                            </div>
-                          </td>
-                        </tr>
+                                <option value="Auto Grader">Auto Grader</option>
+                                {AVAILABLE_TAS.map((ta) => (
+                                  <option key={ta.id} value={ta.name}>
+                                    {ta.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="py-3.5 px-4 text-right">
+                              <div className="flex items-center justify-end gap-1.5">
+                                <Button
+                                  size="sm"
+                                  variant={expandedSubId === sub.id ? 'primary' : 'outline'}
+                                  icon={expandedSubId === sub.id ? 'expand_less' : 'description'}
+                                  onClick={() => setExpandedSubId(expandedSubId === sub.id ? null : sub.id)}
+                                  title="View problem description and test cases for this submission"
+                                >
+                                  {expandedSubId === sub.id ? 'Hide' : 'Details'}
+                                </Button>
+                                <Link href={`/professor/grading/${sub.id}`}>
+                                  <Button size="sm" variant="secondary" icon="visibility">
+                                    Review
+                                  </Button>
+                                </Link>
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  icon="check"
+                                  onClick={() => handleQuickApprove(sub.id)}
+                                >
+                                  Approve
+                                </Button>
+                              </div>
+                            </td>
+                          </tr>
+                          {expandedSubId === sub.id && (
+                            <tr className="bg-surface-container-low/40">
+                              <td colSpan={7} className="p-4 border-b border-outline-variant/30">
+                                <SubmissionInspectionCard
+                                  submission={sub}
+                                  onAssignTA={handleAssignTA}
+                                  onApprove={handleQuickApprove}
+                                />
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
                       ))}
                     </tbody>
                   </table>

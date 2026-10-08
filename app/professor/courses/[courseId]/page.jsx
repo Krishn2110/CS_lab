@@ -172,65 +172,93 @@ export default function ProfessorCourseDetailPage({ params }) {
           {/* TAB 1: Labs & Assignments */}
           {activeTab === 'assignments' && (
             <div className="flex flex-col gap-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <h3 className="font-display font-bold text-base text-text-main">
-                  Course Lab Assignments
+                  Course Lab Assignments & Practice Problems
                 </h3>
-                <Link href={`/professor/assignments/new?courseId=${course.id}`}>
-                  <Button size="sm" variant="primary" icon="add">
-                    New Lab
-                  </Button>
-                </Link>
+                <div className="flex items-center gap-2">
+                  <Link href={`/professor/assignments/new?courseId=${course.id}&type=practice`}>
+                    <Button size="sm" variant="outline" icon="fitness_center">
+                      New Practice Problem
+                    </Button>
+                  </Link>
+                  <Link href={`/professor/assignments/new?courseId=${course.id}`}>
+                    <Button size="sm" variant="primary" icon="add">
+                      New Graded Lab
+                    </Button>
+                  </Link>
+                </div>
               </div>
 
               {assignments.length === 0 ? (
                 <Card className="p-8 text-center text-xs text-text-muted">
-                  No assignments created for this course yet. Click &quot;New Lab&quot; to author an assignment.
+                  No assignments created for this course yet. Click &quot;New Graded Lab&quot; or &quot;New Practice Problem&quot; to author curriculum.
                 </Card>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {assignments.map((asg) => (
-                    <Card
-                      key={asg.id}
-                      className="p-5 flex flex-col justify-between hover:border-primary/40 transition-colors"
-                    >
-                      <div>
-                        <div className="flex items-center justify-between mb-2">
-                          <Badge variant={asg.status === 'ACTIVE' ? 'success' : 'neutral'}>
-                            {asg.status}
-                          </Badge>
-                          <span className="text-xs text-text-muted font-medium">
-                            Due: {asg.dueDate}
-                          </span>
-                        </div>
-                        <h4 className="font-semibold text-sm text-text-main">{asg.title}</h4>
-                        <p className="text-xs text-text-muted mt-1 line-clamp-2">
-                          {asg.description}
-                        </p>
-                      </div>
+                  {assignments.map((asg) => {
+                    const isPractice = Boolean(asg.isPractice || asg.totalMarks === 0);
 
-                      <div className="mt-4 pt-3 border-t border-outline-variant/20 flex items-center justify-between">
-                        <div className="flex items-center gap-2 text-xs text-text-muted">
-                          <span>{asg.problemIds?.length || 1} Problems</span>
-                          <span>•</span>
-                          <span className="font-semibold text-text-main">{asg.totalMarks} Marks</span>
+                    return (
+                      <Card
+                        key={asg.id}
+                        className={`p-5 flex flex-col justify-between transition-colors ${
+                          isPractice
+                            ? 'border-emerald-300/60 bg-emerald-50/10 hover:border-emerald-500'
+                            : 'hover:border-primary/40'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between mb-2">
+                            {isPractice ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-300">
+                                <span className="material-symbols-outlined text-[13px]">fitness_center</span>
+                                <span>Practice (0 Marks)</span>
+                              </span>
+                            ) : (
+                              <Badge variant={asg.status === 'ACTIVE' ? 'success' : 'neutral'}>
+                                {asg.status}
+                              </Badge>
+                            )}
+                            <span className="text-xs text-text-muted font-medium">
+                              Due: {asg.dueDate}
+                            </span>
+                          </div>
+                          <h4 className="font-semibold text-sm text-text-main">{asg.title}</h4>
+                          <p className="text-xs text-text-muted mt-1 line-clamp-2">
+                            {asg.description}
+                          </p>
                         </div>
 
-                        <div className="flex items-center gap-2">
-                          <Link href={`/professor/grading?assignmentId=${asg.id}`}>
-                            <Button size="sm" variant="secondary" icon="fact_check">
-                              Submissions
-                            </Button>
-                          </Link>
-                          <Link href={`/student/courses/${course.id}/assignments/${asg.id}/ide?problemId=${asg.problemIds?.[0] || 'prob-two-sum'}`}>
-                            <Button size="sm" variant="outline" icon="terminal">
-                              Preview IDE
-                            </Button>
-                          </Link>
+                        <div className="mt-4 pt-3 border-t border-outline-variant/20 flex items-center justify-between">
+                          <div className="flex items-center gap-2 text-xs text-text-muted">
+                            <span>{asg.problemIds?.length || 1} Problems</span>
+                            <span>•</span>
+                            {isPractice ? (
+                              <span className="font-semibold text-emerald-700">0 Marks (Ungraded)</span>
+                            ) : (
+                              <span className="font-semibold text-text-main">{asg.totalMarks} Marks</span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {!isPractice && (
+                              <Link href={`/professor/grading?assignmentId=${asg.id}`}>
+                                <Button size="sm" variant="secondary" icon="fact_check">
+                                  Submissions
+                                </Button>
+                              </Link>
+                            )}
+                            <Link href={`/student/courses/${course.id}/assignments/${asg.id}/ide?problemId=${asg.problemIds?.[0] || 'prob-two-sum'}`}>
+                              <Button size="sm" variant="outline" icon="terminal">
+                                Preview IDE
+                              </Button>
+                            </Link>
+                          </div>
                         </div>
-                      </div>
-                    </Card>
-                  ))}
+                      </Card>
+                    );
+                  })}
                 </div>
               )}
             </div>

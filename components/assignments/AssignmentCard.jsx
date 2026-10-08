@@ -18,23 +18,35 @@ export const AssignmentCard = ({
       {/* Assignment Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-surface-variant/40">
         <div>
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex items-center gap-2 mb-1 flex-wrap">
             <h3 className="font-display font-semibold text-lg text-text-main">
               {assignment.title}
             </h3>
-            {statusBadge[assignment.status]}
+            {assignment.isPractice || assignment.totalMarks === 0 ? (
+              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                Practice (0 Marks)
+              </span>
+            ) : (
+              statusBadge[assignment.status]
+            )}
           </div>
           <p className="text-xs text-text-muted">{assignment.description}</p>
         </div>
 
-        <div className="flex items-center gap-4 text-xs shrink-0">
+        <div className="flex items-center gap-4 text-xs shrink-0 flex-wrap">
+          {assignment.startDate && (
+            <div className="flex items-center gap-1.5 text-text-muted">
+              <span className="material-symbols-outlined text-[16px]">calendar_today</span>
+              <span>Starts: <strong className="text-text-main">{assignment.startDate.includes('T') ? assignment.startDate.replace('T', ' ') : assignment.startDate}</strong></span>
+            </div>
+          )}
           <div className="flex items-center gap-1.5 text-text-muted">
             <span className="material-symbols-outlined text-[16px]">event</span>
             <span>Due: <strong className="text-text-main">{assignment.dueDate}</strong></span>
           </div>
           <div className="flex items-center gap-1.5 text-text-muted">
             <span className="material-symbols-outlined text-[16px]">assignment</span>
-            <span>{assignment.problemIds.length} Problems</span>
+            <span>{assignment.problemIds.length} Problem{assignment.problemIds.length !== 1 ? 's' : ''}</span>
           </div>
         </div>
       </div>
@@ -75,7 +87,7 @@ export const AssignmentCard = ({
                         {prob.difficulty}
                       </span>
                       <span className="text-[10px] text-text-muted">
-                        {prob.marks} marks
+                        {prob.marks > 0 ? `${prob.marks} marks` : 'Ungraded Practice'}
                       </span>
                     </div>
                   </div>

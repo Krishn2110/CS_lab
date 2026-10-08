@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/Input';
 import { LoadingState } from '@/components/ui/States';
 import { submissionService } from '@/lib/services/submissionService';
 import { courseService } from '@/lib/services/courseService';
+import { AVAILABLE_TAS } from '@/lib/mock-data/users';
 
 function ProfessorGradingContent() {
   const searchParams = useSearchParams();
@@ -24,6 +25,19 @@ function ProfessorGradingContent() {
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [search, setSearch] = useState('');
   const [toastMsg, setToastMsg] = useState('');
+
+  const handleAssignTA = async (subId, taName) => {
+    try {
+      await submissionService.assignTAGrader(subId, taName);
+      setSubmissions((prev) =>
+        prev.map((s) => (s.id === subId ? { ...s, gradedBy: taName } : s))
+      );
+      setToastMsg(`Assigned grading for submission to ${taName}`);
+      setTimeout(() => setToastMsg(''), 3000);
+    } catch (err) {
+      console.error('Failed to assign TA', err);
+    }
+  };
 
   useEffect(() => {
     async function loadData() {
@@ -242,13 +256,14 @@ function ProfessorGradingContent() {
                     <th className="py-3.5 px-4 min-w-[150px]">Test Cases</th>
                     <th className="py-3.5 px-4 min-w-[160px]">Grade</th>
                     <th className="py-3.5 px-4 min-w-[150px]">Status</th>
-                    <th className="py-3.5 px-4 min-w-[200px] text-right">Actions</th>
+                    <th className="py-3.5 px-4 min-w-[150px]">Graded By / TA</th>
+                    <th className="py-3.5 px-4 min-w-[220px] text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-outline-variant/20 text-xs">
                   {filtered.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-12 text-center text-text-muted">
+                      <td colSpan={8} className="py-12 text-center text-text-muted">
                         <div className="flex flex-col items-center justify-center gap-2">
                           <span className="material-symbols-outlined text-3xl text-text-muted/60">
                             inbox
@@ -371,6 +386,23 @@ function ProfessorGradingContent() {
                                 <span>In Queue</span>
                               </span>
                             )}
+                          </td>
+
+                          {/* Graded By / TA */}
+                          <td className="py-4 px-4 text-text-muted">
+                            <select
+                              value={sub.gradedBy || 'Auto Grader'}
+                              onChange={(e) => handleAssignTA(sub.id, e.target.value)}
+                              className="px-2.5 py-1 bg-surface border border-outline-variant/40 rounded-lg text-xs font-semibold text-text-main outline-none focus:ring-1 focus:ring-primary cursor-pointer max-w-[140px] truncate shadow-xs"
+                              title="Assign a TA of your choice for this submission"
+                            >
+                              <option value="Auto Grader">Auto Grader</option>
+                              {AVAILABLE_TAS.map((ta) => (
+                                <option key={ta.id} value={ta.name}>
+                                  {ta.name}
+                                </option>
+                              ))}
+                            </select>
                           </td>
 
                           {/* Actions */}

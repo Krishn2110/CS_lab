@@ -137,8 +137,15 @@ export default function SubmissionDetailPage({ params }) {
                   <span className="material-symbols-outlined text-[18px]">rate_review</span>
                 }
               >
-                Request Regrade
+                Request Regrade (1 Allowed)
               </Button>
+            )}
+
+            {isMarksVisible && regradeRequest && (
+              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container-high border border-outline-variant/30 text-xs font-medium text-text-muted">
+                <span className="material-symbols-outlined text-[16px] text-amber-600">lock</span>
+                <span>Regrade Threshold: 1/1 Used</span>
+              </div>
             )}
 
             {/* Link back to solve / re-attempt in IDE */}
@@ -167,6 +174,9 @@ export default function SubmissionDetailPage({ params }) {
                   <Badge variant="warning" size="sm">
                     {regradeRequest.status}
                   </Badge>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-200 text-amber-900">
+                    Threshold: 1/1 Used
+                  </span>
                 </div>
                 <p className="text-xs text-amber-800 mt-1">&quot;{regradeRequest.comment}&quot;</p>
                 {regradeRequest.response && (
@@ -174,6 +184,9 @@ export default function SubmissionDetailPage({ params }) {
                     Staff Response: {regradeRequest.response}
                   </p>
                 )}
+                <p className="text-[11px] text-amber-700 font-medium mt-2">
+                  Note: Course policy limits students to 1 regrade request per lab. No additional requests can be lodged for this submission.
+                </p>
               </div>
             </div>
             <span className="text-[11px] text-amber-700 shrink-0">

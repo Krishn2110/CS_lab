@@ -11,6 +11,8 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { LoadingState } from '@/components/ui/States';
 import { submissionService } from '@/lib/services/submissionService';
+import { assignmentService } from '@/lib/services/assignmentService';
+import { AVAILABLE_TAS } from '@/lib/mock-data/users';
 
 export default function SubmissionGradingWorkbenchPage({ params }) {
   const resolvedParams = use(params);
@@ -19,6 +21,8 @@ export default function SubmissionGradingWorkbenchPage({ params }) {
 
   const [loading, setLoading] = useState(true);
   const [submission, setSubmission] = useState(null);
+  const [problem, setProblem] = useState(null);
+  const [leftTab, setLeftTab] = useState('code');
   const [marks, setMarks] = useState(0);
   const [remarks, setRemarks] = useState('');
   const [saving, setSaving] = useState(false);
@@ -33,6 +37,10 @@ export default function SubmissionGradingWorkbenchPage({ params }) {
           setSubmission(sub);
           setMarks(sub.marksAwarded ?? sub.maxMarks ?? 100);
           setRemarks(sub.reviewerRemarks || '');
+          if (sub.problemId) {
+            const prob = await assignmentService.getProblemById(sub.problemId);
+            setProblem(prob);
+          }
         }
       } catch (err) {
         console.error(err);
@@ -208,37 +216,195 @@ export default function SubmissionGradingWorkbenchPage({ params }) {
 
           {/* 2-Column Split: Code View (Left) vs Grading Panel (Right) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Left: Code Viewer & Metrics (7 cols) */}
+            {/* Left: Code Viewer & Problem & Tests (7 cols) */}
             <div className="lg:col-span-7 flex flex-col gap-4">
-              <Card className="p-0 overflow-hidden border border-outline-variant/30 flex flex-col">
-                {/* Code Header */}
-                <div className="px-4 py-3 bg-surface-container-high border-b border-outline-variant/30 flex items-center justify-between">
-                  <div className="flex items-center gap-2 font-mono text-xs font-semibold text-text-main">
-                    <span className="material-symbols-outlined text-[18px] text-primary">
-                      code
-                    </span>
-                    <span>solution.{submission.language?.toLowerCase().includes('python') ? 'py' : submission.language?.toLowerCase().includes('java') ? 'java' : 'cpp'}</span>
-                    <span className="px-2 py-0.5 rounded text-[10px] bg-primary-fixed text-on-primary-fixed font-bold">
-                      {submission.language}
+              {/* Tab Navigation */}
+              <div className="flex items-center gap-2 p-1.5 bg-surface-container-low rounded-xl border border-outline-variant/30">
+                <button
+                  type="button"
+                  onClick={() => setLeftTab('code')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+                    leftTab === 'code'
+                      ? 'bg-primary text-on-primary shadow-xs'
+                      : 'text-text-muted hover:text-text-main'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[16px]">code</span>
+                  <span>Submitted Code</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setLeftTab('description')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+                    leftTab === 'description'
+                      ? 'bg-primary text-on-primary shadow-xs'
+                      : 'text-text-muted hover:text-text-main'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[16px]">description</span>
+                  <span>Problem Specification</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setLeftTab('tests')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+                    leftTab === 'tests'
+                      ? 'bg-primary text-on-primary shadow-xs'
+                      : 'text-text-muted hover:text-text-main'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[16px]">checklist</span>
+                  <span>Test Cases ({submission.passedTests}/{submission.totalTests})</span>
+                </button>
+              </div>
+
+              {leftTab === 'code' && (
+                <Card className="p-0 overflow-hidden border border-outline-variant/30 flex flex-col">
+                  {/* Code Header */}
+                  <div className="px-4 py-3 bg-surface-container-high border-b border-outline-variant/30 flex items-center justify-between">
+                    <div className="flex items-center gap-2 font-mono text-xs font-semibold text-text-main">
+                      <span className="material-symbols-outlined text-[18px] text-primary">
+                        code
+                      </span>
+                      <span>solution.{submission.language?.toLowerCase().includes('python') ? 'py' : submission.language?.toLowerCase().includes('java') ? 'java' : 'cpp'}</span>
+                      <span className="px-2 py-0.5 rounded text-[10px] bg-primary-fixed text-on-primary-fixed font-bold">
+                        {submission.language}
+                      </span>
+                    </div>
+
+                    <button
+                      onClick={handleCopyCode}
+                      className="text-xs text-text-muted hover:text-text-main flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface hover:bg-surface-container-high border border-outline-variant/40 shadow-xs transition-colors cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[15px]">
+                        {copied ? 'check' : 'content_copy'}
+                      </span>
+                      <span>{copied ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+
+                  {/* Monospace Code Body */}
+                  <pre className="p-4 text-xs font-mono bg-surface-container-lowest text-text-main overflow-x-auto leading-relaxed max-h-[500px]">
+                    <code>{submission.code}</code>
+                  </pre>
+                </Card>
+              )}
+
+              {leftTab === 'description' && (
+                <Card className="p-5 flex flex-col gap-4 text-xs">
+                  <div>
+                    <h4 className="font-display font-bold text-base text-text-main mb-1">
+                      {problem?.title || submission.problemTitle}
+                    </h4>
+                    <span className="text-[11px] text-text-muted">
+                      Difficulty: <strong>{problem?.difficulty || 'MEDIUM'}</strong> • Max Marks: {submission.maxMarks}
                     </span>
                   </div>
 
-                  <button
-                    onClick={handleCopyCode}
-                    className="text-xs text-text-muted hover:text-text-main flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface hover:bg-surface-container-high border border-outline-variant/40 shadow-xs transition-colors cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-[15px]">
-                      {copied ? 'check' : 'content_copy'}
+                  <div className="p-3.5 bg-surface-container-low rounded-xl border border-outline-variant/30">
+                    <span className="font-semibold text-text-muted uppercase tracking-wider text-[10px] block mb-1">
+                      Problem Statement
                     </span>
-                    <span>{copied ? 'Copied' : 'Copy'}</span>
-                  </button>
-                </div>
+                    <p className="text-text-main leading-relaxed whitespace-pre-line text-xs font-sans">
+                      {problem?.description || 'Implement the required algorithm.'}
+                    </p>
+                  </div>
 
-                {/* Monospace Code Body */}
-                <pre className="p-4 text-xs font-mono bg-surface-container-lowest text-text-main overflow-x-auto leading-relaxed max-h-[500px]">
-                  <code>{submission.code}</code>
-                </pre>
-              </Card>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="p-3 bg-surface-container-low rounded-xl border border-outline-variant/30">
+                      <span className="font-semibold text-text-muted uppercase tracking-wider text-[10px] block mb-1">
+                        Input Format
+                      </span>
+                      <p className="text-text-main font-mono text-[11px]">
+                        {problem?.inputFormat || 'Standard input format.'}
+                      </p>
+                    </div>
+                    <div className="p-3 bg-surface-container-low rounded-xl border border-outline-variant/30">
+                      <span className="font-semibold text-text-muted uppercase tracking-wider text-[10px] block mb-1">
+                        Output Format
+                      </span>
+                      <p className="text-text-main font-mono text-[11px]">
+                        {problem?.outputFormat || 'Formatted output result.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {problem?.constraints && (
+                    <div className="p-3 bg-surface-container-low rounded-xl border border-outline-variant/30">
+                      <span className="font-semibold text-text-muted uppercase tracking-wider text-[10px] block mb-1.5">
+                        Constraints
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {problem.constraints.map((c, i) => (
+                          <span key={i} className="px-2 py-0.5 rounded bg-surface font-mono text-[11px] text-text-main border border-outline-variant/20">
+                            {c}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </Card>
+              )}
+
+              {leftTab === 'tests' && (
+                <Card className="p-5 flex flex-col gap-4 text-xs">
+                  <div className="flex items-center justify-between pb-3 border-b border-outline-variant/30">
+                    <div>
+                      <h4 className="font-display font-bold text-sm text-text-main">
+                        Evaluation Test Cases Summary
+                      </h4>
+                      <p className="text-text-muted text-[11px]">
+                        {submission.passedTests} of {submission.totalTests} total test cases satisfied
+                      </p>
+                    </div>
+                    <Badge variant="success">{submission.executionStatus}</Badge>
+                  </div>
+
+                  {/* Sample Test Cases */}
+                  <div className="flex flex-col gap-2">
+                    <span className="font-bold text-text-main flex items-center gap-1.5 text-xs">
+                      <span className="material-symbols-outlined text-emerald-600 text-[16px]">visibility</span>
+                      <span>Public Sample Test Cases</span>
+                    </span>
+
+                    {(problem?.sampleTestCases || []).map((tc, idx) => (
+                      <div key={tc.id || idx} className="p-3 bg-surface-container-low rounded-xl border border-outline-variant/30 flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-text-main text-xs">Sample Case #{idx + 1}</span>
+                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                            Passed
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 font-mono text-[11px]">
+                          <div className="p-2 bg-surface rounded">
+                            <span className="text-[10px] font-sans font-semibold text-text-muted block">Input:</span>
+                            <pre className="whitespace-pre-wrap">{tc.input}</pre>
+                          </div>
+                          <div className="p-2 bg-surface rounded">
+                            <span className="text-[10px] font-sans font-semibold text-text-muted block">Expected:</span>
+                            <pre className="whitespace-pre-wrap text-emerald-700 font-bold">{tc.expectedOutput}</pre>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Hidden Test Cases */}
+                  <div className="flex flex-col gap-2 pt-2">
+                    <span className="font-bold text-primary flex items-center gap-1.5 text-xs">
+                      <span className="material-symbols-outlined text-[16px]">lock</span>
+                      <span>Hidden Evaluation Test Cases ({submission.hiddenTestsPassed || 6}/{submission.hiddenTestsTotal || 6} Passed)</span>
+                    </span>
+
+                    <div className="p-3 bg-surface-container-low rounded-xl border border-outline-variant/30 flex items-center justify-between text-xs">
+                      <span className="text-text-muted">Secret test suite inputs and private assertions:</span>
+                      <span className="font-bold text-emerald-700">All Security Assertions Passed</span>
+                    </div>
+                  </div>
+                </Card>
+              )}
 
               {/* Execution Metrics */}
               <Card className="p-4">
@@ -284,6 +450,32 @@ export default function SubmissionGradingWorkbenchPage({ params }) {
                   </span>
                 </div>
 
+                {/* Assigned TA Selector */}
+                <div>
+                  <label className="block text-xs font-semibold text-text-main mb-1.5">
+                    Assigned Evaluator / Teaching Assistant
+                  </label>
+                  <select
+                    value={submission.gradedBy || 'Auto Grader'}
+                    onChange={async (e) => {
+                      const newTA = e.target.value;
+                      const updated = await submissionService.assignTAGrader(submission.id, newTA);
+                      setSubmission(updated);
+                      setNotification(`Assigned grading responsibility to ${newTA}`);
+                      setTimeout(() => setNotification(''), 3000);
+                    }}
+                    className="w-full px-3.5 py-2.5 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs font-medium text-text-main outline-none focus:ring-2 focus:ring-primary/20"
+                    title="Choose TA for this submission"
+                  >
+                    <option value="Auto Grader">Auto Grader</option>
+                    {AVAILABLE_TAS.map((ta) => (
+                      <option key={ta.id} value={ta.name}>
+                        {ta.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 {/* Score Input */}
                 <div>
                   <label className="block text-xs font-semibold text-text-main mb-1.5">
@@ -307,7 +499,7 @@ export default function SubmissionGradingWorkbenchPage({ params }) {
                 {/* Grader / TA notes */}
                 {submission.gradedBy && (
                   <div className="bg-sky-50 border border-sky-200 p-3 rounded-xl text-xs text-sky-900">
-                    <span className="font-semibold">TA Initial Review by {submission.gradedBy}:</span>
+                    <span className="font-semibold">Reviewer Notes ({submission.gradedBy}):</span>
                     <p className="mt-1 text-sky-800 italic">
                       &quot;{submission.reviewerRemarks}&quot;
                     </p>

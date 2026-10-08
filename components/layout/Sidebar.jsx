@@ -2,10 +2,12 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
+import { authService } from '@/lib/services/authService';
 
 export const Sidebar = ({ onCloseMobile }) => {
   const pathname = usePathname();
+  const router = useRouter();
 
   const navItems = [
     {
@@ -106,21 +108,57 @@ export const Sidebar = ({ onCloseMobile }) => {
       </div>
 
       {/* Footer Links */}
-      <div className="mt-auto border-t border-outline-variant/30 pt-4 flex flex-col gap-1">
+      <div className="mt-auto border-t border-outline-variant/30 pt-3 flex flex-col gap-1">
+        <button
+          type="button"
+          onClick={() => {
+            authService.loginAsTA();
+            if (onCloseMobile) onCloseMobile();
+            router.push('/ta/dashboard');
+          }}
+          className="flex items-center gap-2.5 px-3 py-1.5 text-text-muted hover:text-text-main hover:bg-surface-container-high transition-all rounded-lg text-xs font-medium cursor-pointer"
+        >
+          <span className="material-symbols-outlined text-[17px] text-secondary">assignment_ind</span>
+          <span>Switch to TA View</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            authService.loginAsProfessor();
+            if (onCloseMobile) onCloseMobile();
+            router.push('/professor/dashboard');
+          }}
+          className="flex items-center gap-2.5 px-3 py-1.5 text-text-muted hover:text-text-main hover:bg-surface-container-high transition-all rounded-lg text-xs font-medium cursor-pointer"
+        >
+          <span className="material-symbols-outlined text-[17px] text-primary">psychology</span>
+          <span>Switch to Faculty View</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            authService.loginAsAdmin();
+            if (onCloseMobile) onCloseMobile();
+            router.push('/admin/dashboard');
+          }}
+          className="flex items-center gap-2.5 px-3 py-1.5 text-text-muted hover:text-text-main hover:bg-surface-container-high transition-all rounded-lg text-xs font-medium cursor-pointer"
+        >
+          <span className="material-symbols-outlined text-[17px] text-purple-700">admin_panel_settings</span>
+          <span>Switch to Admin View</span>
+        </button>
         <Link
           href="/student/profile"
           onClick={onCloseMobile}
-          className="flex items-center gap-3 px-4 py-2.5 text-text-muted hover:text-text-main hover:bg-surface-container-high transition-all rounded-xl text-xs font-medium"
+          className="flex items-center gap-2.5 px-3 py-1.5 text-text-muted hover:text-text-main hover:bg-surface-container-high transition-all rounded-lg text-xs font-medium"
         >
-          <span className="material-symbols-outlined text-[18px]">settings</span>
+          <span className="material-symbols-outlined text-[17px]">settings</span>
           <span>Settings</span>
         </Link>
         <Link
           href="/login"
           onClick={onCloseMobile}
-          className="flex items-center gap-3 px-4 py-2.5 text-error hover:bg-error-container/40 transition-all rounded-xl text-xs font-medium"
+          className="flex items-center gap-2.5 px-3 py-1.5 text-error hover:bg-error-container/40 transition-all rounded-lg text-xs font-medium mt-0.5"
         >
-          <span className="material-symbols-outlined text-[18px]">logout</span>
+          <span className="material-symbols-outlined text-[17px]">logout</span>
           <span>Log Out</span>
         </Link>
       </div>
