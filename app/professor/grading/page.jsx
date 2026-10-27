@@ -70,6 +70,31 @@ function ProfessorGradingContent() {
     }
   };
 
+  const handleAutoGrade = async (subId) => {
+    try {
+      const updated = await submissionService.autoGradeSubmission(subId, false);
+      setSubmissions((prev) =>
+        prev.map((s) => (s.id === subId ? updated : s))
+      );
+      setToastMsg(`Submission auto-graded: ${updated.marksAwarded}/${updated.maxMarks || 100} awarded based on test telemetry.`);
+      setTimeout(() => setToastMsg(''), 3500);
+    } catch (err) {
+      console.error('Failed to auto-grade submission', err);
+    }
+  };
+
+  const handleBatchAutoGrade = async () => {
+    try {
+      const res = await submissionService.batchAutoGradePending(selectedCourse);
+      const updatedSubs = await submissionService.getAllSubmissions();
+      setSubmissions(updatedSubs);
+      setToastMsg(`Batch auto-grader evaluated ${res.evaluatedCount} submissions successfully!`);
+      setTimeout(() => setToastMsg(''), 4000);
+    } catch (err) {
+      console.error('Failed batch auto-grade', err);
+    }
+  };
+
   const handleBatchApprove = async () => {
     try {
       const res = await submissionService.batchApprovePending(selectedCourse);
@@ -127,16 +152,26 @@ function ProfessorGradingContent() {
         title="Grading & Approvals Center"
         subtitle="Review auto-graded tests, adjust rubrics, and publish verified marks to students"
         actions={
-          pendingCount > 0 ? (
+          <div className="flex items-center gap-2">
             <Button
               size="sm"
-              variant="primary"
-              icon="done_all"
-              onClick={handleBatchApprove}
+              variant="secondary"
+              icon="smart_toy"
+              onClick={handleBatchAutoGrade}
             >
-              Approve All Pending ({pendingCount})
+              Auto-Grade Pending
             </Button>
-          ) : null
+            {pendingCount > 0 && (
+              <Button
+                size="sm"
+                variant="primary"
+                icon="done_all"
+                onClick={handleBatchApprove}
+              >
+                Approve All ({pendingCount})
+              </Button>
+            )}
+          </div>
         }
       >
         <div className="flex flex-col gap-6">
@@ -363,8 +398,23 @@ function ProfessorGradingContent() {
                           </td>
 
                           {/* Grade */}
-                          <td className="py-4 px-4 font-mono font-semibold text-sm text-text-main">
-                            {hasMarks ? `${marksAwarded}/${maxMarks}` : '—'}
+                          <td className="py-4 px-4 font-mono text-sm">
+                            <div className="flex flex-col gap-1">
+                              <span className="font-semibold text-text-main">
+                                {hasMarks ? `${marksAwarded}/${maxMarks}` : '—'}
+                              </span>
+                              {sub.gradingMethod === 'AUTOMATIC' ? (
+                                <span className="inline-flex items-center gap-1 font-sans text-[10px] font-semibold text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded-md w-fit">
+                                  <span className="material-symbols-outlined text-[12px]">smart_toy</span>
+                                  Auto
+                                </span>
+                              ) : sub.gradingMethod === 'MANUAL' ? (
+                                <span className="inline-flex items-center gap-1 font-sans text-[10px] font-semibold text-purple-700 bg-purple-50 border border-purple-200 px-1.5 py-0.5 rounded-md w-fit">
+                                  <span className="material-symbols-outlined text-[12px]">edit_note</span>
+                                  Manual
+                                </span>
+                              ) : null}
+                            </div>
                           </td>
 
                           {/* Status */}
@@ -408,6 +458,17 @@ function ProfessorGradingContent() {
                           {/* Actions */}
                           <td className="py-4 px-4 text-right">
                             <div className="flex items-center justify-end gap-2">
+                              {sub.status === 'PENDING' && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  icon="smart_toy"
+                                  onClick={() => handleAutoGrade(sub.id)}
+                                  title="Auto-grade using test telemetry"
+                                >
+                                  Auto-Grade
+                                </Button>
+                              )}
                               <Link href={`/professor/grading/${sub.id}`}>
                                 <Button size="sm" variant="secondary" icon="open_in_new">
                                   Inspect Code

@@ -22,14 +22,26 @@ export const CourseCard = ({ course }) => {
       {/* Top Header */}
       <div className="flex justify-between items-start">
         <div>
-          <span
-            className={`font-semibold px-2 py-0.5 rounded-md text-[11px] mb-2 inline-block border ${badgeColors[course.colorVariant]}`}
-          >
-            {course.code}
-          </span>
+          <div className="flex items-center gap-1.5 flex-wrap mb-2">
+            <span
+              className={`font-semibold px-2 py-0.5 rounded-md text-[11px] inline-block border ${badgeColors[course.colorVariant] || badgeColors.primary}`}
+            >
+              {course.code}
+            </span>
+            {course.courseType === 'MINOR' && (
+              <span className="font-semibold px-2 py-0.5 rounded-md text-[10px] bg-purple-100 text-purple-800 border border-purple-200">
+                Minor Track
+              </span>
+            )}
+          </div>
           <h3 className="font-display font-semibold text-base text-text-main leading-snug">
             {course.title}
           </h3>
+          {course.minorTrack && (
+            <p className="text-[11px] text-purple-700 font-medium mt-0.5">
+              {course.minorTrack}
+            </p>
+          )}
           <p className="text-xs text-text-muted mt-0.5">
             {course.instructor}
           </p>

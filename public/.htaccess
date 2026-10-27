@@ -1,0 +1,56 @@
+# Apache Server Configuration for CS Lab Portal Static Export
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /
+
+  # Serve existing files and directories directly
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+
+  # Dynamic route shells for Next.js App Router client-side routing:
+  # Student IDE workspace shell (must precede assignment detail)
+  RewriteRule ^student/courses/[^/]+/assignments/[^/]+/ide/?$ student/courses/shell/assignments/shell/ide.html [L]
+
+  # Student assignment detail shell
+  RewriteRule ^student/courses/[^/]+/assignments/[^/]+/?$ student/courses/shell/assignments/shell.html [L]
+
+  # Student course detail shell
+  RewriteRule ^student/courses/[^/]+/?$ student/courses/shell.html [L]
+
+  # Student submission detail shell
+  RewriteRule ^student/submissions/[^/]+/?$ student/submissions.html [L]
+  RewriteRule ^student/submissions/[^/]+/?$ student/submissions/shell.html [L]
+
+  # Professor course hub shell
+  RewriteRule ^professor/courses/[^/]+/?$ professor/courses/shell.html [L]
+
+  # Professor grading workbench shell
+  RewriteRule ^professor/grading/[^/]+/?$ professor/grading/shell.html [L]
+
+  # TA grading workbench shell
+  RewriteRule ^ta/grading/[^/]+/?$ ta/grading/shell.html [L]
+
+  # Static HTML pages (e.g. /login -> /login.html)
+  RewriteCond %{REQUEST_FILENAME}.html -f
+  RewriteRule ^(.*)$ $1.html [L]
+
+  # Fallback for root single-page application navigation
+  RewriteRule ^ index.html [L]
+</IfModule>
+
+# Caching and Security Headers
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+
+  # Cache static assets (JS, CSS, SVGs, Fonts)
+  <FilesMatch "\.(js|css|svg|png|jpg|jpeg|gif|ico|woff|woff2)$">
+    Header set Cache-Control "max-age=31536000, public, immutable"
+  </FilesMatch>
+
+  # Do not cache HTML files so clients always receive updated code
+  <FilesMatch "\.html$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+  </FilesMatch>
+</IfModule>

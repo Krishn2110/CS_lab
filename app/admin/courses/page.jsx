@@ -32,6 +32,9 @@ export default function AdminCoursesPage() {
   const [newInstructor, setNewInstructor] = useState('Prof. Arthur Vance');
   const [newDescription, setNewDescription] = useState('');
   const [newCapacity, setNewCapacity] = useState('60');
+  const [newCourseType, setNewCourseType] = useState('MAJOR'); // 'MAJOR' | 'MINOR'
+  const [newMinorTrack, setNewMinorTrack] = useState('Minor in Artificial Intelligence & Data');
+  const [activeCourseTab, setActiveCourseTab] = useState('ALL'); // 'ALL' | 'MAJOR' | 'MINOR'
 
   useEffect(() => {
     async function loadData() {
@@ -122,23 +125,30 @@ export default function AdminCoursesPage() {
       completedLabs: 0,
       totalLabs: 10,
       currentAverageGrade: 90,
+      courseType: newCourseType,
+      minorTrack: newCourseType === 'MINOR' ? newMinorTrack : undefined,
+      colorVariant: newCourseType === 'MINOR' ? 'secondary' : 'primary',
     };
+
+    // Save to courseService storage
+    await courseService.createCourse(newCourseObj);
 
     setCourses((prev) => [newCourseObj, ...prev]);
     setShowAddCourse(false);
     setNewCode('');
     setNewTitle('');
     setNewDescription('');
+    setNewCourseType('MAJOR');
 
     await adminService.logAuditEvent({
-      action: 'Course Section Created',
+      action: `${newCourseType === 'MINOR' ? 'Minor' : 'Major'} Course Section Created`,
       actor: 'Admin',
       category: 'COURSE',
       severity: 'SUCCESS',
-      details: `Created new course section ${newCourseObj.code}: ${newCourseObj.title}.`,
+      details: `Created new ${newCourseType.toLowerCase()} course section ${newCourseObj.code}: ${newCourseObj.title}.`,
     });
 
-    setToastMsg(`Course section ${newCourseObj.code} created.`);
+    setToastMsg(`${newCourseType === 'MINOR' ? 'Minor' : 'Major'} course section ${newCourseObj.code} created.`);
     setTimeout(() => setToastMsg(''), 3500);
   };
 
@@ -151,6 +161,12 @@ export default function AdminCoursesPage() {
       </AdminRoleGuard>
     );
   }
+
+  const displayedCourses = courses.filter((c) => {
+    if (activeCourseTab === 'MAJOR') return c.courseType !== 'MINOR';
+    if (activeCourseTab === 'MINOR') return c.courseType === 'MINOR';
+    return true;
+  });
 
   return (
     <AdminRoleGuard>
@@ -182,24 +198,63 @@ export default function AdminCoursesPage() {
             </div>
           )}
 
-          {/* Header Info Banner */}
-          <div className="p-5 rounded-2xl bg-surface border border-outline-variant/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <h3 className="font-bold text-base sm:text-lg text-text-main font-display">
-                Curriculum Staffing Overview
-              </h3>
-              <p className="text-xs text-text-muted max-w-2xl">
-                Teaching assistants assigned here will gain grading queue visibility for all assignments in their assigned courses.
-              </p>
+          {/* Header Info Banner & Tab Filters */}
+          <div className="p-5 rounded-2xl bg-surface border border-outline-variant/30 flex flex-col gap-4">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h3 className="font-bold text-base sm:text-lg text-text-main font-display">
+                  Curriculum &amp; Staff Allocations
+                </h3>
+                <p className="text-xs text-text-muted max-w-2xl">
+                  Manage core major courses and minor degree specializations. Assign lead faculty members and teaching assistants.
+                </p>
+              </div>
+              <div className="text-xs font-mono font-bold text-primary bg-primary/10 border border-primary/20 px-3 py-1.5 rounded-xl shrink-0">
+                {displayedCourses.length} of {courses.length} Sections
+              </div>
             </div>
-            <div className="text-xs font-mono font-bold text-primary bg-primary/10 border border-primary/20 px-3 py-1.5 rounded-xl shrink-0">
-              {courses.length} Active Sections
+
+            {/* Filter Tabs */}
+            <div className="flex items-center gap-2 pt-2 border-t border-outline-variant/20 overflow-x-auto">
+              <button
+                type="button"
+                onClick={() => setActiveCourseTab('ALL')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 ${
+                  activeCourseTab === 'ALL'
+                    ? 'bg-primary text-on-primary shadow-xs'
+                    : 'text-text-muted hover:text-text-main hover:bg-surface-container'
+                }`}
+              >
+                All Sections ({courses.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveCourseTab('MAJOR')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 ${
+                  activeCourseTab === 'MAJOR'
+                    ? 'bg-primary text-on-primary shadow-xs'
+                    : 'text-text-muted hover:text-text-main hover:bg-surface-container'
+                }`}
+              >
+                Major Courses ({courses.filter((c) => c.courseType !== 'MINOR').length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveCourseTab('MINOR')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 ${
+                  activeCourseTab === 'MINOR'
+                    ? 'bg-purple-700 text-white shadow-xs'
+                    : 'text-text-muted hover:text-purple-700 hover:bg-purple-50'
+                }`}
+              >
+                Minor Specializations ({courses.filter((c) => c.courseType === 'MINOR').length})
+              </button>
             </div>
           </div>
 
           {/* Courses Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {courses.map((course) => (
+            {displayedCourses.map((course) => (
               <Card
                 key={course.id}
                 className="p-5 flex flex-col justify-between border-outline-variant/30 bg-surface shadow-xs rounded-2xl gap-4 hover:border-primary/40 transition-all"
@@ -207,15 +262,29 @@ export default function AdminCoursesPage() {
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <div className="flex items-center gap-2 mb-1">
+                      <div className="flex items-center gap-2 mb-1 flex-wrap">
                         <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-primary-container text-on-primary-container">
                           {course.code}
                         </span>
+                        {course.courseType === 'MINOR' ? (
+                          <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-200">
+                            Minor Track
+                          </span>
+                        ) : (
+                          <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-surface-container-high text-text-muted border border-outline-variant/30">
+                            Major Core
+                          </span>
+                        )}
                         <span className="text-xs text-text-muted">{course.term}</span>
                       </div>
                       <h4 className="font-bold text-base text-text-main font-display">
                         {course.title}
                       </h4>
+                      {course.minorTrack && (
+                        <p className="text-[11px] text-purple-700 font-semibold mt-0.5">
+                          {course.minorTrack}
+                        </p>
+                      )}
                     </div>
                     <div className="text-right shrink-0">
                       <span className="text-xs font-bold text-primary block">
@@ -389,7 +458,7 @@ export default function AdminCoursesPage() {
                       <input
                         type="text"
                         required
-                        placeholder="e.g. CS420"
+                        placeholder="e.g. CS420 or CS-M101"
                         value={newCode}
                         onChange={(e) => setNewCode(e.target.value)}
                         className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs font-mono uppercase text-text-main outline-none focus:ring-2 focus:ring-primary/20"
@@ -407,6 +476,75 @@ export default function AdminCoursesPage() {
                       />
                     </div>
                   </div>
+
+                  {/* Course Type / Classification */}
+                  <div>
+                    <label className="block font-semibold text-text-main mb-1">
+                      Academic Degree Classification *
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setNewCourseType('MAJOR')}
+                        className={`p-2.5 rounded-xl border text-xs font-semibold text-left transition-all flex items-center gap-2 ${
+                          newCourseType === 'MAJOR'
+                            ? 'bg-primary/10 border-primary text-primary'
+                            : 'bg-surface-container-low border-outline-variant/30 text-text-muted hover:text-text-main'
+                        }`}
+                      >
+                        <span className="material-symbols-outlined text-[18px]">school</span>
+                        <div>
+                          <div className="font-bold">Major Core Course</div>
+                          <div className="text-[10px] font-normal opacity-80">Primary CS degree</div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setNewCourseType('MINOR')}
+                        className={`p-2.5 rounded-xl border text-xs font-semibold text-left transition-all flex items-center gap-2 ${
+                          newCourseType === 'MINOR'
+                            ? 'bg-purple-100 border-purple-500 text-purple-900'
+                            : 'bg-surface-container-low border-outline-variant/30 text-text-muted hover:text-text-main'
+                        }`}
+                      >
+                        <span className="material-symbols-outlined text-[18px]">verified</span>
+                        <div>
+                          <div className="font-bold">Minor Specialization</div>
+                          <div className="text-[10px] font-normal opacity-80">Secondary track/elective</div>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+
+                  {newCourseType === 'MINOR' && (
+                    <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 space-y-2">
+                      <label className="block font-semibold text-purple-900 text-xs">
+                        Minor Specialization Program / Track *
+                      </label>
+                      <select
+                        value={newMinorTrack}
+                        onChange={(e) => setNewMinorTrack(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-purple-300 rounded-xl text-xs font-medium text-purple-900 outline-none focus:ring-2 focus:ring-purple-400"
+                      >
+                        <option value="Minor in Artificial Intelligence & Data Science">
+                          Minor in Artificial Intelligence & Data Science
+                        </option>
+                        <option value="Minor in Applied Cryptography & Cyber Security">
+                          Minor in Applied Cryptography & Cyber Security
+                        </option>
+                        <option value="Minor in Cloud Computing & Distributed Systems">
+                          Minor in Cloud Computing & Distributed Systems
+                        </option>
+                        <option value="Minor in Quantum Computing & Algorithms">
+                          Minor in Quantum Computing & Algorithms
+                        </option>
+                        <option value="Minor in Robotics & Autonomous Systems">
+                          Minor in Robotics & Autonomous Systems
+                        </option>
+                      </select>
+                    </div>
+                  )}
 
                   <div>
                     <label className="block font-semibold text-text-main mb-1">

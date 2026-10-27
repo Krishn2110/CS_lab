@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { LoadingState } from '@/components/ui/States';
 import { adminService } from '@/lib/services/adminService';
+import { parseStudentCSV, downloadStudentCSVTemplate } from '@/lib/utils/csvParser';
 
 export default function AdminUsersPage() {
   const [loading, setLoading] = useState(true);
@@ -27,10 +28,50 @@ export default function AdminUsersPage() {
   const [newUserOffice, setNewUserOffice] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // CSV Import State
+  const [showCsvModal, setShowCsvModal] = useState(false);
+  const [parsedCsvStudents, setParsedCsvStudents] = useState([]);
+  const [csvErrors, setCsvErrors] = useState([]);
+  const [isCsvImporting, setIsCsvImporting] = useState(false);
+
   // Edit User Modal State
   const [editingUser, setEditingUser] = useState(null);
   const [editRole, setEditRole] = useState('');
   const [editStatus, setEditStatus] = useState('ACTIVE');
+
+  const handleCsvFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const text = event.target?.result;
+      if (typeof text === 'string') {
+        const result = parseStudentCSV(text);
+        setParsedCsvStudents(result.students);
+        setCsvErrors(result.errors);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleConfirmCsvImport = async () => {
+    if (parsedCsvStudents.length === 0) return;
+    setIsCsvImporting(true);
+    try {
+      const res = await adminService.bulkCreateStudents(parsedCsvStudents);
+      setUsers(res.users);
+      setShowCsvModal(false);
+      setParsedCsvStudents([]);
+      setCsvErrors([]);
+      setToastMsg(`Successfully imported ${res.addedCount} students into the directory.`);
+      setTimeout(() => setToastMsg(''), 4000);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setIsCsvImporting(false);
+    }
+  };
 
   useEffect(() => {
     async function loadUsers() {
@@ -154,14 +195,24 @@ export default function AdminUsersPage() {
         title="User &amp; Identity Directory"
         subtitle="Manage faculty, student, TA, and administrator permissions and profiles."
         actions={
-          <Button
-            size="sm"
-            variant="primary"
-            icon="person_add"
-            onClick={() => setShowAddModal(true)}
-          >
-            Add New User
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              icon="upload_file"
+              onClick={() => setShowCsvModal(true)}
+            >
+              Import Students (CSV)
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              icon="person_add"
+              onClick={() => setShowAddModal(true)}
+            >
+              Add New User
+            </Button>
+          </div>
         }
       >
         <div className="flex flex-col gap-6 w-full">
@@ -594,6 +645,153 @@ export default function AdminUsersPage() {
                     onClick={handleSaveEditUser}
                   >
                     Save Changes
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* CSV Import Modal */}
+          {showCsvModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
+              <div className="bg-surface rounded-2xl border border-outline-variant/40 shadow-2xl w-full max-w-xl p-5 sm:p-6 space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-outline-variant/20">
+                  <div className="flex items-center gap-2">
+                    <span className="material-symbols-outlined text-purple-700 text-xl">
+                      upload_file
+                    </span>
+                    <h3 className="font-bold text-base text-text-main font-display">
+                      Import Students to Directory via CSV
+                    </h3>
+                  </div>
+                  <button
+                    onClick={() => {
+                      setShowCsvModal(false);
+                      setParsedCsvStudents([]);
+                      setCsvErrors([]);
+                    }}
+                    className="p-1 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-container"
+                  >
+                    <span className="material-symbols-outlined text-lg">close</span>
+                  </button>
+                </div>
+
+                <div className="space-y-3 text-xs">
+                  <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container-low border border-outline-variant/30">
+                    <div>
+                      <span className="font-semibold text-text-main block">
+                        Directory CSV File Format
+                      </span>
+                      <span className="text-[11px] text-text-muted">
+                        Headers: Name, Email, StudentId, Department
+                      </span>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon="download"
+                      onClick={() => downloadStudentCSVTemplate('admin_students_import_template.csv')}
+                    >
+                      Download Template
+                    </Button>
+                  </div>
+
+                  {/* File Selector */}
+                  <div className="p-4 border-2 border-dashed border-outline-variant/50 rounded-xl text-center bg-surface-container-lowest/60 hover:bg-surface-container-lowest transition-colors">
+                    <input
+                      type="file"
+                      id="admin-csv-upload"
+                      accept=".csv,text/csv"
+                      onChange={handleCsvFileChange}
+                      className="hidden"
+                    />
+                    <label
+                      htmlFor="admin-csv-upload"
+                      className="flex flex-col items-center justify-center cursor-pointer gap-1.5"
+                    >
+                      <span className="material-symbols-outlined text-3xl text-purple-700">
+                        cloud_upload
+                      </span>
+                      <span className="font-semibold text-text-main">
+                        Choose CSV File to Upload
+                      </span>
+                      <span className="text-[11px] text-text-muted">
+                        Accepts .csv with comma-separated values
+                      </span>
+                    </label>
+                  </div>
+
+                  {/* Errors if any */}
+                  {csvErrors.length > 0 && (
+                    <div className="p-3 rounded-xl bg-error-container/20 border border-error/30 text-error space-y-1">
+                      <span className="font-bold block">Validation Warnings:</span>
+                      {csvErrors.map((err, i) => (
+                        <p key={i} className="text-[11px]">
+                          • {err}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Parsed Preview Table */}
+                  {parsedCsvStudents.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-text-main">
+                          Parsed Students ({parsedCsvStudents.length})
+                        </span>
+                        <span className="text-[11px] text-emerald-700 font-semibold">
+                          Validated &amp; Ready
+                        </span>
+                      </div>
+                      <div className="max-h-48 overflow-y-auto border border-outline-variant/30 rounded-xl">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-surface-container-low text-[10px] text-text-muted uppercase font-bold sticky top-0">
+                            <tr>
+                              <th className="p-2">Name</th>
+                              <th className="p-2">Email</th>
+                              <th className="p-2">Student ID</th>
+                              <th className="p-2">Department</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-outline-variant/20 font-mono text-[11px]">
+                            {parsedCsvStudents.map((s, idx) => (
+                              <tr key={idx} className="hover:bg-primary/5">
+                                <td className="p-2 font-sans font-medium text-text-main">{s.name}</td>
+                                <td className="p-2 text-text-muted">{s.email}</td>
+                                <td className="p-2">{s.studentId}</td>
+                                <td className="p-2 font-sans text-text-muted truncate max-w-[120px]">{s.department}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-3 border-t border-outline-variant/20 flex items-center justify-end gap-2">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setShowCsvModal(false);
+                      setParsedCsvStudents([]);
+                      setCsvErrors([]);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon="group_add"
+                    disabled={parsedCsvStudents.length === 0 || isCsvImporting}
+                    onClick={handleConfirmCsvImport}
+                  >
+                    {isCsvImporting
+                      ? 'Importing...'
+                      : `Import ${parsedCsvStudents.length} Students`}
                   </Button>
                 </div>
               </div>
