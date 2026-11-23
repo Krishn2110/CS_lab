@@ -1,34 +1,77 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { ProfessorRoleGuard } from '@/components/professor/layout/ProfessorRoleGuard';
 import { ProfessorAppShell } from '@/components/professor/layout/ProfessorAppShell';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { LoadingState } from '@/components/ui/States';
-import { courseService } from '@/lib/services/courseService';
 
 export default function ProfessorAnalyticsPage() {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [courses, setCourses] = useState([]);
   const [selectedCourse, setSelectedCourse] = useState('ALL');
+  
+  // Analytics State
+  const [kpis, setKpis] = useState({ classAverage: 0, onTimeRate: 100, totalSubmissions: 0 });
+  const [gradeDistribution, setGradeDistribution] = useState([]);
+  const [difficultProblems, setDifficultProblems] = useState([]);
+
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
 
   useEffect(() => {
-    async function loadData() {
+    async function loadAnalytics() {
+      setLoading(true);
       try {
-        const cList = await courseService.getAllCourses();
-        setCourses(cList);
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/analytics.php?course_id=${selectedCourse}`, {
+          headers: getAuthHeaders()
+        });
+
+        if (res.status === 401 || res.status === 403) {
+          router.push('/login');
+          return;
+        }
+
+        const textResponse = await res.text();
+        let result;
+        try {
+          result = JSON.parse(textResponse);
+        } catch (e) {
+          console.error("CRITICAL PHP ERROR (Response is not JSON):", textResponse);
+          alert("The server encountered an error generating analytics. Please check the browser console.");
+          setLoading(false);
+          return;
+        }
+
+        if (result.status === 'success') {
+          setCourses(result.data.courses || []);
+          setKpis(result.data.kpis);
+          setGradeDistribution(result.data.distribution || []);
+          setDifficultProblems(result.data.difficultProblems || []);
+        } else {
+          console.error(result.message);
+        }
       } catch (err) {
-        console.error(err);
+        console.error('Failed to load analytics', err);
       } finally {
         setLoading(false);
       }
     }
-    loadData();
-  }, []);
+    
+    loadAnalytics();
+  }, [selectedCourse, router]);
 
-  if (loading) {
+  if (loading && courses.length === 0) {
     return (
       <ProfessorRoleGuard>
         <ProfessorAppShell title="Class Analytics" subtitle="Loading telemetry...">
@@ -38,38 +81,10 @@ export default function ProfessorAnalyticsPage() {
     );
   }
 
-  // Realistic mock analytics data
-  const gradeDistribution = [
-    { grade: 'A (90–100%)', count: 42, percentage: 48, color: 'bg-emerald-500' },
-    { grade: 'B (80–89%)', count: 28, percentage: 32, color: 'bg-primary' },
-    { grade: 'C (70–79%)', count: 12, percentage: 14, color: 'bg-amber-500' },
-    { grade: 'D (60–69%)', count: 4, percentage: 4, color: 'bg-orange-500' },
-    { grade: 'F (<60%)', count: 2, percentage: 2, color: 'bg-red-500' },
-  ];
-
-  const difficultProblems = [
-    {
-      title: 'Virtual Page Replacement (LRU & FIFO)',
-      course: 'CS405',
-      avgScore: '74%',
-      failRate: '26%',
-      primaryStumble: 'Corner cases with zero allocated frames',
-    },
-    {
-      title: 'Validate Binary Search Tree',
-      course: 'CS301',
-      avgScore: '81%',
-      failRate: '19%',
-      primaryStumble: 'Integer overflow on INT_MAX bounds',
-    },
-    {
-      title: 'Two Sum in Array',
-      course: 'CS301',
-      avgScore: '94%',
-      failRate: '6%',
-      primaryStumble: 'O(N^2) brute force timeout on stress tests',
-    },
-  ];
+  const handleExportGradebook = () => {
+    // In a full implementation, this would trigger a backend CSV download endpoint
+    alert("Gradebook CSV export triggered. (API Endpoint Placeholder)");
+  };
 
   return (
     <ProfessorRoleGuard>
@@ -77,9 +92,21 @@ export default function ProfessorAnalyticsPage() {
         title="Class Analytics & Telemetry"
         subtitle="Curriculum telemetry, grade distribution bell curves, and algorithmic difficulty insights"
         actions={
-          <Button size="sm" variant="secondary" icon="file_download">
-            Export Gradebook CSV
-          </Button>
+          <div className="flex items-center gap-3">
+            <select
+              value={selectedCourse}
+              onChange={(e) => setSelectedCourse(e.target.value)}
+              className="px-3 py-1.5 text-xs font-medium rounded-xl bg-surface border border-outline-variant/40 text-text-main outline-none focus:ring-2 focus:ring-primary/20"
+            >
+              <option value="ALL">All Enrolled Courses</option>
+              {courses.map(c => (
+                <option key={c.id} value={c.id.toString()}>{c.code} - {c.title}</option>
+              ))}
+            </select>
+            <Button size="sm" variant="secondary" icon="file_download" onClick={handleExportGradebook}>
+              Export Gradebook CSV
+            </Button>
+          </div>
         }
       >
         <div className="flex flex-col gap-6">
@@ -88,31 +115,31 @@ export default function ProfessorAnalyticsPage() {
             <Card className="p-5">
               <span className="text-xs font-medium text-text-muted">Overall Class Average</span>
               <div className="text-2xl font-bold font-display text-emerald-700 mt-2">
-                88.6%
+                {kpis.classAverage}%
               </div>
               <span className="text-[11px] text-emerald-600 font-medium flex items-center gap-1 mt-1">
                 <span className="material-symbols-outlined text-[14px]">trending_up</span>
-                <span>+3.2% compared to last semester</span>
-              </span>
-            </Card>
-
-            <Card className="p-5">
-              <span className="text-xs font-medium text-text-muted">Median IDE Solve Time</span>
-              <div className="text-2xl font-bold font-display text-text-main mt-2">
-                42 mins
-              </div>
-              <span className="text-[11px] text-text-muted mt-1 block">
-                Across 14 laboratory problems
+                <span>Active Grading Metric</span>
               </span>
             </Card>
 
             <Card className="p-5">
               <span className="text-xs font-medium text-text-muted">On-Time Submission Rate</span>
               <div className="text-2xl font-bold font-display text-primary mt-2">
-                93.8%
+                {kpis.onTimeRate}%
               </div>
               <span className="text-[11px] text-text-muted mt-1 block">
-                Only 6.2% late or excused
+                Submitted before deadline
+              </span>
+            </Card>
+
+            <Card className="p-5">
+              <span className="text-xs font-medium text-text-muted">Total Submissions Processed</span>
+              <div className="text-2xl font-bold font-display text-text-main mt-2">
+                {kpis.totalSubmissions}
+              </div>
+              <span className="text-[11px] text-text-muted mt-1 block">
+                Across all selected curriculums
               </span>
             </Card>
 
@@ -135,7 +162,7 @@ export default function ProfessorAnalyticsPage() {
                   Cumulative Grade Distribution
                 </h3>
                 <p className="text-xs text-text-muted mt-0.5">
-                  Percentage and absolute distribution across all enrolled students.
+                  Percentage and absolute distribution across all graded submissions.
                 </p>
               </div>
               <Badge variant="success">Healthy Distribution</Badge>
@@ -147,7 +174,7 @@ export default function ProfessorAnalyticsPage() {
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-text-main">{item.grade}</span>
                     <span className="text-text-muted">
-                      <span className="font-bold text-text-main">{item.count} students</span> ({item.percentage}%)
+                      <span className="font-bold text-text-main">{item.count} submissions</span> ({item.percentage}%)
                     </span>
                   </div>
                   <div className="w-full h-3 bg-surface-container-high rounded-full overflow-hidden">
@@ -167,7 +194,7 @@ export default function ProfessorAnalyticsPage() {
               Problem Difficulty & Failure Telemetry
             </h3>
             <p className="text-xs text-text-muted mb-4">
-              Identifies coding challenges where students frequently fail test cases or trigger time limit errors.
+              Identifies coding challenges where students most frequently fail test cases.
             </p>
 
             <div className="overflow-x-auto w-full">
@@ -182,19 +209,27 @@ export default function ProfessorAnalyticsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-outline-variant/20">
-                  {difficultProblems.map((p) => (
-                    <tr key={p.title} className="hover:bg-surface-container-high/30">
-                      <td className="py-3.5 px-4 font-semibold text-text-main">{p.title}</td>
-                      <td className="py-3.5 px-4 font-mono font-bold text-primary">{p.course}</td>
-                      <td className="py-3.5 px-4 font-semibold text-text-main">{p.avgScore}</td>
-                      <td className="py-3.5 px-4">
-                        <span className="px-2 py-0.5 rounded font-bold text-[11px] bg-red-50 text-red-700 border border-red-200">
-                          {p.failRate}
-                        </span>
+                  {difficultProblems.length === 0 ? (
+                    <tr>
+                      <td colSpan="5" className="py-8 text-center text-text-muted italic">
+                        Not enough submission telemetry to identify difficult problems.
                       </td>
-                      <td className="py-3.5 px-4 text-text-muted italic">{p.primaryStumble}</td>
                     </tr>
-                  ))}
+                  ) : (
+                    difficultProblems.map((p, idx) => (
+                      <tr key={idx} className="hover:bg-surface-container-high/30">
+                        <td className="py-3.5 px-4 font-semibold text-text-main">{p.title}</td>
+                        <td className="py-3.5 px-4 font-mono font-bold text-primary">{p.course}</td>
+                        <td className="py-3.5 px-4 font-semibold text-text-main">{p.avgScore}</td>
+                        <td className="py-3.5 px-4">
+                          <span className="px-2 py-0.5 rounded font-bold text-[11px] bg-red-50 text-red-700 border border-red-200">
+                            {p.failRate}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-text-muted italic">{p.primaryStumble}</td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>

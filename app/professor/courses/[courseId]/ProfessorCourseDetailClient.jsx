@@ -1,104 +1,135 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { ProfessorRoleGuard } from '@/components/professor/layout/ProfessorRoleGuard';
 import { ProfessorAppShell } from '@/components/professor/layout/ProfessorAppShell';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { LoadingState } from '@/components/ui/States';
-import { courseService } from '@/lib/services/courseService';
-import { assignmentService } from '@/lib/services/assignmentService';
-import { parseStudentCSV, downloadStudentCSVTemplate } from '@/lib/utils/csvParser';
 
 export default function ProfessorCourseDetailClient() {
+  const router = useRouter();
   const params = useParams();
-  const courseId = params?.courseId;
 
+  const [courseId, setCourseId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [course, setCourse] = useState(null);
   const [assignments, setAssignments] = useState([]);
   const [students, setStudents] = useState([]);
+  const [staffList, setStaffList] = useState([]); 
   const [activeTab, setActiveTab] = useState('assignments'); // 'assignments' | 'roster' | 'staff'
-
-  // CSV Upload Modal States
-  const [showUploadModal, setShowUploadModal] = useState(false);
-  const [parsedStudents, setParsedStudents] = useState([]);
-  const [uploadErrors, setUploadErrors] = useState([]);
-  const [isImporting, setIsImporting] = useState(false);
-  const [importNotification, setImportNotification] = useState('');
 
   // Single Student Addition Modal States
   const [showAddSingleStudentModal, setShowAddSingleStudentModal] = useState(false);
-  const [newStudentName, setNewStudentName] = useState('');
-  const [newStudentEmail, setNewStudentEmail] = useState('');
-  const [newStudentId, setNewStudentId] = useState('');
-  const [newStudentDept, setNewStudentDept] = useState('Computer Science & Engineering');
-  const [newStudentStatus, setNewStudentStatus] = useState('ACTIVE');
+  const [availableStudents, setAvailableStudents] = useState([]);
+  const [filterDept, setFilterDept] = useState('ALL');
+  const [filterSem, setFilterSem] = useState('ALL');
+  const [selectedStudentId, setSelectedStudentId] = useState('');
   const [isSubmittingSingleStudent, setIsSubmittingSingleStudent] = useState(false);
+  
+  // TA Addition Modal States
+  const [showAddTAModal, setShowAddTAModal] = useState(false);
+  const [availableTAs, setAvailableTAs] = useState([]);
+  const [selectedTAId, setSelectedTAId] = useState('');
+  const [isSubmittingTA, setIsSubmittingTA] = useState(false);
 
-  const handleFileChange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const [importNotification, setImportNotification] = useState('');
 
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const text = event.target?.result;
-      if (typeof text === 'string') {
-        const result = parseStudentCSV(text);
-        setParsedStudents(result.students);
-        setUploadErrors(result.errors);
-      }
+  // Resolve the real course ID from the browser URL when Apache serves the static "shell" page
+  useEffect(() => {
+    const segments = window.location.pathname.replace(/\/+$/, '').split('/');
+    const urlId = segments[segments.length - 1];
+    const paramId = params?.courseId || params?.id;
+
+    const resolvedId = urlId && urlId !== 'shell' ? urlId : paramId;
+
+    if (resolvedId && resolvedId !== 'shell') {
+      setCourseId(resolvedId);
+    } else {
+      setLoading(false);
+    }
+  }, [params?.courseId, params?.id]);
+
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
     };
-    reader.readAsText(file);
   };
 
-  const handleConfirmBulkEnrollment = async () => {
-    if (parsedStudents.length === 0 || !course) return;
-    setIsImporting(true);
+  const fetchCourseData = useCallback(async () => {
+    if (!courseId || courseId === 'shell') return;
     try {
-      const res = await courseService.bulkEnrollStudents(course.id, parsedStudents);
-      setStudents(res.roster);
-      setCourse((prev) => ({ ...prev, enrolledCount: res.enrolledCount }));
-      setShowUploadModal(false);
-      setParsedStudents([]);
-      setUploadErrors([]);
-      setImportNotification(`Successfully enrolled ${res.addedCount} students into ${course.code}!`);
-      setTimeout(() => setImportNotification(''), 4500);
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/course-detail.php?course_id=${courseId}`, {
+        headers: getAuthHeaders()
+      });
+      
+      if (res.status === 401 || res.status === 403) {
+        router.push('/login');
+        return;
+      }
+      
+      const textResponse = await res.text();
+      const result = JSON.parse(textResponse);
+
+      if (result.status === 'success') {
+        setCourse(result.data.course);
+        setAssignments(result.data.assignments || []);
+        setStudents(result.data.students || []);
+        setAvailableStudents(result.data.availableStudents || []);
+        setStaffList(result.data.staff || []);
+        setAvailableTAs(result.data.availableTAs || []);
+      } else {
+        console.error(result.message);
+      }
     } catch (err) {
-      console.error('Failed to enroll students', err);
+      console.error('Failed to load course details', err);
     } finally {
-      setIsImporting(false);
+      setLoading(false);
     }
+  }, [courseId, router]);
+
+  useEffect(() => {
+    fetchCourseData();
+  }, [fetchCourseData]);
+
+  // --- Student Management ---
+  const handleOpenAddStudent = () => {
+    setSelectedStudentId('');
+    setFilterDept('ALL');
+    setFilterSem('ALL');
+    setShowAddSingleStudentModal(true);
   };
 
   const handleAddSingleStudent = async (e) => {
     e.preventDefault();
-    if (!newStudentName.trim() || !newStudentEmail.trim() || !course) return;
+    if (!selectedStudentId || !course) return;
 
     setIsSubmittingSingleStudent(true);
     try {
-      const res = await courseService.addStudentToCourse(course.id, {
-        name: newStudentName,
-        email: newStudentEmail,
-        studentId: newStudentId || undefined,
-        department: newStudentDept,
-        status: newStudentStatus,
-        completedLabs: 0,
-        totalLabs: course.totalLabs || 10,
-        averageGrade: 0,
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/course-detail.php?action=enroll&course_id=${course.id}`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ student_id: parseInt(selectedStudentId) })
       });
+      
+      const textResponse = await res.text();
+      const result = JSON.parse(textResponse);
 
-      setStudents(res.roster);
-      setCourse((prev) => ({ ...prev, enrolledCount: res.enrolledCount }));
-      setShowAddSingleStudentModal(false);
-      setNewStudentName('');
-      setNewStudentEmail('');
-      setNewStudentId('');
-      setImportNotification(`Successfully added ${newStudentName} to ${course.code}!`);
-      setTimeout(() => setImportNotification(''), 4500);
+      if (result.status === 'success') {
+        const targetStudent = availableStudents.find((s) => s.id.toString() === selectedStudentId);
+        await fetchCourseData();
+        setShowAddSingleStudentModal(false);
+        setImportNotification(`Successfully enrolled ${targetStudent?.name || 'student'} into ${course.code}!`);
+        setTimeout(() => setImportNotification(''), 4500);
+      } else {
+        alert(result.message);
+      }
     } catch (err) {
       console.error('Failed to add student to course', err);
     } finally {
@@ -111,13 +142,85 @@ export default function ProfessorCourseDetailClient() {
     if (!confirm(`Are you sure you want to remove ${stuName} from ${course.code}?`)) return;
 
     try {
-      const res = await courseService.removeStudentFromCourse(course.id, stuId);
-      setStudents(res.roster);
-      setCourse((prev) => ({ ...prev, enrolledCount: res.enrolledCount }));
-      setImportNotification(`Removed ${stuName} from ${course.code}.`);
-      setTimeout(() => setImportNotification(''), 3500);
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/course-detail.php?action=remove_student&course_id=${course.id}&student_id=${stuId}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders()
+      });
+      
+      const textResponse = await res.text();
+      const result = JSON.parse(textResponse);
+
+      if (result.status === 'success') {
+        await fetchCourseData();
+        setImportNotification(`Removed ${stuName} from ${course.code}.`);
+        setTimeout(() => setImportNotification(''), 3500);
+      } else {
+        alert(result.message);
+      }
     } catch (err) {
       console.error('Failed to remove student', err);
+    }
+  };
+
+  // --- TA Management ---
+  const handleOpenAddTA = () => {
+    setSelectedTAId('');
+    setShowAddTAModal(true);
+  };
+
+  const handleAssignTA = async (e) => {
+    e.preventDefault();
+    if (!selectedTAId || !course) return;
+
+    setIsSubmittingTA(true);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/course-detail.php?action=assign_ta&course_id=${course.id}`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ ta_id: parseInt(selectedTAId) })
+      });
+      
+      const textResponse = await res.text();
+      const result = JSON.parse(textResponse);
+
+      if (result.status === 'success') {
+        const targetTA = availableTAs.find((t) => t.id.toString() === selectedTAId);
+        await fetchCourseData();
+        setShowAddTAModal(false);
+        setImportNotification(`Successfully assigned ${targetTA?.name || 'TA'} to ${course.code}!`);
+        setTimeout(() => setImportNotification(''), 4500);
+      } else {
+        alert(result.message);
+      }
+    } catch (err) {
+      console.error('Failed to assign TA', err);
+    } finally {
+      setIsSubmittingTA(false);
+    }
+  };
+
+  const handleRemoveTA = async (taId, taName) => {
+    if (!course) return;
+    if (!confirm(`Are you sure you want to remove ${taName} from the teaching staff of ${course.code}?`)) return;
+
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/course-detail.php?action=remove_ta&course_id=${course.id}&ta_id=${taId}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders()
+      });
+      
+      const textResponse = await res.text();
+      const result = JSON.parse(textResponse);
+
+      if (result.status === 'success') {
+        await fetchCourseData();
+        setImportNotification(`Removed ${taName} from ${course.code} staff.`);
+        setTimeout(() => setImportNotification(''), 3500);
+      } else {
+        alert(result.message);
+      }
+    } catch (err) {
+      console.error('Failed to remove TA', err);
     }
   };
 
@@ -139,27 +242,6 @@ export default function ProfessorCourseDetailClient() {
     link.click();
     document.body.removeChild(link);
   };
-
-  useEffect(() => {
-    async function loadData() {
-      if (!courseId) return;
-      try {
-        const [c, asgList, studentList] = await Promise.all([
-          courseService.getCourseById(courseId),
-          assignmentService.getAssignmentsByCourseId(courseId),
-          courseService.getCourseStudents(courseId),
-        ]);
-        setCourse(c);
-        setAssignments(asgList || []);
-        setStudents(studentList || []);
-      } catch (err) {
-        console.error('Failed to load course details', err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadData();
-  }, [courseId]);
 
   if (loading) {
     return (
@@ -191,6 +273,18 @@ export default function ProfessorCourseDetailClient() {
     );
   }
 
+  // Filter students based on modal selections
+  const filteredAvailableStudents = availableStudents.filter((s) => {
+    const matchDept = filterDept === 'ALL' || s.department === filterDept;
+    const matchSem = filterSem === 'ALL' || s.sem?.toString() === filterSem;
+    return matchDept && matchSem;
+  });
+
+  const uniqueDepartments = [...new Set(availableStudents.map(s => s.department).filter(Boolean))];
+
+  // Filter TAs to exclude ones already assigned to this course
+  const unassignedTAs = availableTAs.filter((ta) => !staffList.some(staff => staff.id === ta.id));
+
   return (
     <ProfessorRoleGuard>
       <ProfessorAppShell
@@ -207,6 +301,19 @@ export default function ProfessorCourseDetailClient() {
         }
       >
         <div className="flex flex-col gap-6">
+          {/* Notification Banner */}
+          {importNotification && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-semibold flex items-center justify-between animate-in fade-in duration-200">
+              <div className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-emerald-600 text-lg">check_circle</span>
+                <span>{importNotification}</span>
+              </div>
+              <button onClick={() => setImportNotification('')} className="text-emerald-700">
+                <span className="material-symbols-outlined text-[16px]">close</span>
+              </button>
+            </div>
+          )}
+
           {/* Course Overview Card */}
           <Card className="p-6 bg-surface-container-lowest border border-outline-variant/30">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
@@ -284,7 +391,7 @@ export default function ProfessorCourseDetailClient() {
                 }`}
               >
                 <span className="material-symbols-outlined text-[17px]">support_agent</span>
-                <span>TAs &amp; Staff</span>
+                <span>TAs &amp; Staff ({staffList.length})</span>
               </button>
             </div>
           </Card>
@@ -317,20 +424,18 @@ export default function ProfessorCourseDetailClient() {
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {assignments.map((asg) => {
-                    const isPractice = Boolean(asg.isPractice || asg.totalMarks === 0);
-
                     return (
                       <Card
                         key={asg.id}
                         className={`p-5 flex flex-col justify-between transition-colors ${
-                          isPractice
+                          asg.isPractice
                             ? 'border-emerald-300/60 bg-emerald-50/10 hover:border-emerald-500'
                             : 'hover:border-primary/40'
                         }`}
                       >
                         <div>
                           <div className="flex items-center justify-between mb-2">
-                            {isPractice ? (
+                            {asg.isPractice ? (
                               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-300">
                                 <span className="material-symbols-outlined text-[13px]">fitness_center</span>
                                 <span>Practice (0 Marks)</span>
@@ -352,9 +457,7 @@ export default function ProfessorCourseDetailClient() {
 
                         <div className="mt-4 pt-3 border-t border-outline-variant/20 flex items-center justify-between">
                           <div className="flex items-center gap-2 text-xs text-text-muted">
-                            <span>{asg.problemIds?.length || 1} Problems</span>
-                            <span>•</span>
-                            {isPractice ? (
+                            {asg.isPractice ? (
                               <span className="font-semibold text-emerald-700">0 Marks (Ungraded)</span>
                             ) : (
                               <span className="font-semibold text-text-main">{asg.totalMarks} Marks</span>
@@ -362,18 +465,13 @@ export default function ProfessorCourseDetailClient() {
                           </div>
 
                           <div className="flex items-center gap-2">
-                            {!isPractice && (
+                            {!asg.isPractice && (
                               <Link href={`/professor/grading?assignmentId=${asg.id}`}>
                                 <Button size="sm" variant="secondary" icon="fact_check">
                                   Submissions
                                 </Button>
                               </Link>
                             )}
-                            <Link href={`/student/courses/${course.id}/assignments/${asg.id}/ide?problemId=${asg.problemIds?.[0] || 'prob-two-sum'}`}>
-                              <Button size="sm" variant="outline" icon="terminal">
-                                Preview IDE
-                              </Button>
-                            </Link>
                           </div>
                         </div>
                       </Card>
@@ -381,19 +479,6 @@ export default function ProfessorCourseDetailClient() {
                   })}
                 </div>
               )}
-            </div>
-          )}
-
-          {/* Notification Banner */}
-          {importNotification && (
-            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-semibold flex items-center justify-between animate-in fade-in duration-200">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-emerald-600 text-lg">check_circle</span>
-                <span>{importNotification}</span>
-              </div>
-              <button onClick={() => setImportNotification('')} className="text-emerald-700">
-                <span className="material-symbols-outlined text-[16px]">close</span>
-              </button>
             </div>
           )}
 
@@ -412,17 +497,9 @@ export default function ProfessorCourseDetailClient() {
                     size="sm"
                     variant="primary"
                     icon="person_add"
-                    onClick={() => setShowAddSingleStudentModal(true)}
+                    onClick={handleOpenAddStudent}
                   >
                     Add Student
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon="upload_file"
-                    onClick={() => setShowUploadModal(true)}
-                  >
-                    Upload CSV
                   </Button>
                   <Button
                     size="sm"
@@ -435,9 +512,9 @@ export default function ProfessorCourseDetailClient() {
                 </div>
               </div>
 
-              <div className="overflow-x-auto w-full">
-                <table className="w-full min-w-[700px] text-left border-collapse">
-                  <thead>
+              <div className="overflow-x-auto w-full max-h-[500px]">
+                <table className="w-full min-w-[700px] text-left border-collapse relative">
+                  <thead className="sticky top-0 bg-surface z-10">
                     <tr className="bg-surface-container-low/50 border-b border-outline-variant/30 text-[11px] font-semibold text-text-muted uppercase tracking-wider">
                       <th className="py-3 px-4">Student</th>
                       <th className="py-3 px-4">Student ID</th>
@@ -449,61 +526,69 @@ export default function ProfessorCourseDetailClient() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-outline-variant/20 text-xs">
-                    {students.map((stu) => (
-                      <tr key={stu.id} className="hover:bg-surface-container-high/40 transition-colors">
-                        <td className="py-3.5 px-4 font-semibold text-text-main">
-                          <div className="flex flex-col">
-                            <span>{stu.name}</span>
-                            <span className="text-[10px] text-text-muted font-normal">
-                              {stu.email}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4 font-mono text-text-muted">{stu.studentId}</td>
-                        <td className="py-3.5 px-4">
-                          <div className="flex items-center gap-2">
-                            <span className="font-semibold text-text-main">
-                              {stu.completedLabs} / {stu.totalLabs}
-                            </span>
-                            <div className="w-16 h-1.5 bg-surface-container-highest rounded-full overflow-hidden">
-                              <div
-                                className="h-full bg-primary rounded-full"
-                                style={{
-                                  width: `${(stu.completedLabs / stu.totalLabs) * 100}%`,
-                                }}
-                              />
-                            </div>
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4 font-bold text-primary">
-                          {stu.averageGrade}%
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <Badge
-                            variant={
-                              stu.status === 'ACTIVE'
-                                ? 'success'
-                                : stu.status === 'WARNING'
-                                ? 'warning'
-                                : 'error'
-                            }
-                          >
-                            {stu.status}
-                          </Badge>
-                        </td>
-                        <td className="py-3.5 px-4 text-text-muted">{stu.lastActive}</td>
-                        <td className="py-3.5 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveStudent(stu.id || stu.studentId, stu.name)}
-                            className="p-1.5 rounded-lg text-text-muted hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                            title={`Remove ${stu.name} from course`}
-                          >
-                            <span className="material-symbols-outlined text-[17px]">person_remove</span>
-                          </button>
+                    {students.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="text-center p-8 text-text-muted">
+                          No students are currently enrolled in this course.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      students.map((stu) => (
+                        <tr key={stu.id} className="hover:bg-surface-container-high/40 transition-colors">
+                          <td className="py-3.5 px-4 font-semibold text-text-main">
+                            <div className="flex flex-col">
+                              <span>{stu.name}</span>
+                              <span className="text-[10px] text-text-muted font-normal">
+                                {stu.email}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-text-muted">{stu.studentId}</td>
+                          <td className="py-3.5 px-4">
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-text-main">
+                                {stu.completedLabs} / {stu.totalLabs}
+                              </span>
+                              <div className="w-16 h-1.5 bg-surface-container-highest rounded-full overflow-hidden">
+                                <div
+                                  className="h-full bg-primary rounded-full"
+                                  style={{
+                                    width: `${stu.totalLabs > 0 ? (stu.completedLabs / stu.totalLabs) * 100 : 0}%`,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 font-bold text-primary">
+                            {stu.averageGrade}%
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <Badge
+                              variant={
+                                stu.status === 'ACTIVE'
+                                  ? 'success'
+                                  : stu.status === 'WARNING'
+                                  ? 'warning'
+                                  : 'error'
+                              }
+                            >
+                              {stu.status}
+                            </Badge>
+                          </td>
+                          <td className="py-3.5 px-4 text-text-muted">{stu.lastActive}</td>
+                          <td className="py-3.5 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveStudent(stu.id, stu.name)}
+                              className="p-1.5 rounded-lg text-text-muted hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                              title={`Remove ${stu.name} from course`}
+                            >
+                              <span className="material-symbols-outlined text-[17px]">person_remove</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -513,188 +598,53 @@ export default function ProfessorCourseDetailClient() {
           {/* TAB 3: Staff & Teaching Assistants */}
           {activeTab === 'staff' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <Card className="p-5 flex items-start gap-4">
-                <div className="w-12 h-12 rounded-xl bg-primary-container text-on-primary-container flex items-center justify-center font-bold text-lg shrink-0">
-                  SJ
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h4 className="font-semibold text-sm text-text-main">Sarah Jenkins</h4>
-                    <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-800">
-                      Lead TA
-                    </span>
-                  </div>
-                  <p className="text-xs text-text-muted mt-0.5">s.jenkins@cs.edu</p>
-                  <p className="text-xs text-text-muted mt-2">
-                    Responsible for grading sections A &amp; B, automated test verification, and office hours on Tuesdays &amp; Thursdays 3-5 PM.
-                  </p>
-                </div>
-              </Card>
-
-              <Card className="p-5 flex items-start gap-4">
-                <div className="w-12 h-12 rounded-xl bg-primary text-on-primary flex items-center justify-center font-bold text-lg shrink-0">
-                  AV
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h4 className="font-semibold text-sm text-text-main">Prof. Arthur Vance</h4>
-                    <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-primary-fixed text-on-primary-fixed">
-                      Instructor
-                    </span>
-                  </div>
-                  <p className="text-xs text-text-muted mt-0.5">vance@cs.edu</p>
-                  <p className="text-xs text-text-muted mt-2">
-                    Primary course instructor. Office: Turing Hall 412. Office hours Wednesdays 2-4 PM.
-                  </p>
-                </div>
-              </Card>
-            </div>
-          )}
-
-          {/* Upload Students CSV Modal */}
-          {showUploadModal && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
-              <div className="bg-surface rounded-2xl border border-outline-variant/40 shadow-2xl w-full max-w-xl p-5 sm:p-6 space-y-4">
-                <div className="flex items-center justify-between pb-3 border-b border-outline-variant/20">
-                  <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined text-primary text-xl">
-                      upload_file
-                    </span>
-                    <h3 className="font-bold text-base text-text-main font-display">
-                      Add Students to {course.code} via CSV
-                    </h3>
-                  </div>
-                  <button
-                    onClick={() => {
-                      setShowUploadModal(false);
-                      setParsedStudents([]);
-                      setUploadErrors([]);
-                    }}
-                    className="p-1 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-container"
-                  >
-                    <span className="material-symbols-outlined text-lg">close</span>
-                  </button>
-                </div>
-
-                <div className="space-y-3 text-xs">
-                  <div className="flex items-center justify-between p-3 rounded-xl bg-surface-container-low border border-outline-variant/30">
-                    <div>
-                      <span className="font-semibold text-text-main block">
-                        Need the standardized CSV structure?
-                      </span>
-                      <span className="text-[11px] text-text-muted">
-                        Headers: Name, Email, StudentId, Department
-                      </span>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      icon="download"
-                      onClick={() => downloadStudentCSVTemplate(`${course.code}_student_template.csv`)}
-                    >
-                      Download Template
-                    </Button>
-                  </div>
-
-                  {/* File Selector */}
-                  <div className="p-4 border-2 border-dashed border-outline-variant/50 rounded-xl text-center bg-surface-container-lowest/60 hover:bg-surface-container-lowest transition-colors">
-                    <input
-                      type="file"
-                      id="roster-csv-upload"
-                      accept=".csv,text/csv"
-                      onChange={handleFileChange}
-                      className="hidden"
-                    />
-                    <label
-                      htmlFor="roster-csv-upload"
-                      className="flex flex-col items-center justify-center cursor-pointer gap-1.5"
-                    >
-                      <span className="material-symbols-outlined text-3xl text-primary">
-                        cloud_upload
-                      </span>
-                      <span className="font-semibold text-text-main">
-                        Click to select CSV roster file
-                      </span>
-                      <span className="text-[11px] text-text-muted">
-                        Supported file format: .csv
-                      </span>
-                    </label>
-                  </div>
-
-                  {/* Errors if any */}
-                  {uploadErrors.length > 0 && (
-                    <div className="p-3 rounded-xl bg-error-container/20 border border-error/30 text-error space-y-1">
-                      <span className="font-bold block">CSV Parsing Warnings:</span>
-                      {uploadErrors.map((err, i) => (
-                        <p key={i} className="text-[11px]">
-                          • {err}
-                        </p>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Parsed Preview Table */}
-                  {parsedStudents.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-text-main">
-                          Parsed Student Candidates ({parsedStudents.length})
-                        </span>
-                        <span className="text-[11px] text-emerald-700 font-semibold">
-                          Ready for Enrollment
-                        </span>
+              {staffList.length === 0 ? (
+                <Card className="p-8 text-center text-xs text-text-muted col-span-full">
+                  No staff members or TAs are assigned to this course.
+                </Card>
+              ) : (
+                staffList.map((staffMember) => {
+                  const initials = staffMember.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
+                  const isProf = staffMember.courseRole === 'PROFESSOR';
+                  
+                  return (
+                    <Card key={staffMember.id} className="p-5 flex items-start gap-4 relative group">
+                      <div className={`w-12 h-12 rounded-xl text-white flex items-center justify-center font-bold text-lg shrink-0 ${isProf ? 'bg-primary' : 'bg-secondary'}`}>
+                        {initials}
                       </div>
-                      <div className="max-h-48 overflow-y-auto border border-outline-variant/30 rounded-xl">
-                        <table className="w-full text-left text-xs">
-                          <thead className="bg-surface-container-low text-[10px] text-text-muted uppercase font-bold sticky top-0">
-                            <tr>
-                              <th className="p-2">Name</th>
-                              <th className="p-2">Email</th>
-                              <th className="p-2">Student ID</th>
-                              <th className="p-2">Department</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-outline-variant/20 font-mono text-[11px]">
-                            {parsedStudents.map((s, idx) => (
-                              <tr key={idx} className="hover:bg-primary/5">
-                                <td className="p-2 font-sans font-medium text-text-main">{s.name}</td>
-                                <td className="p-2 text-text-muted">{s.email}</td>
-                                <td className="p-2">{s.studentId}</td>
-                                <td className="p-2 font-sans text-text-muted truncate max-w-[120px]">{s.department}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h4 className="font-semibold text-sm text-text-main">{staffMember.name}</h4>
+                          <span className={`text-[10px] uppercase font-bold px-1.5 py-0.5 rounded ${isProf ? 'bg-primary-fixed text-on-primary-fixed' : 'bg-sky-100 text-sky-800'}`}>
+                            {isProf ? 'Instructor' : 'Teaching Assistant'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-text-muted mt-0.5">{staffMember.email}</p>
                       </div>
-                    </div>
-                  )}
-                </div>
 
-                <div className="pt-3 border-t border-outline-variant/20 flex items-center justify-end gap-2">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setShowUploadModal(false);
-                      setParsedStudents([]);
-                      setUploadErrors([]);
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    icon="group_add"
-                    disabled={parsedStudents.length === 0 || isImporting}
-                    onClick={handleConfirmBulkEnrollment}
-                  >
-                    {isImporting
-                      ? 'Enrolling...'
-                      : `Enroll ${parsedStudents.length} Students`}
-                  </Button>
-                </div>
-              </div>
+                      {/* Remove TA Button (appears on hover, prevents removing professors) */}
+                      {!isProf && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveTA(staffMember.id, staffMember.name)}
+                          className="absolute top-4 right-4 p-1.5 rounded-lg text-text-muted hover:text-rose-600 hover:bg-rose-50 transition-colors opacity-0 group-hover:opacity-100"
+                          title={`Remove ${staffMember.name}`}
+                        >
+                          <span className="material-symbols-outlined text-[17px]">person_remove</span>
+                        </button>
+                      )}
+                    </Card>
+                  );
+                })
+              )}
+
+              <Card 
+                onClick={handleOpenAddTA}
+                className="p-5 flex items-start gap-4 border-dashed bg-surface-container-lowest/50 text-center flex-col justify-center text-text-muted cursor-pointer hover:bg-surface-container-low transition-colors min-h-[100px]"
+              >
+                <span className="material-symbols-outlined text-3xl mx-auto">add</span>
+                <span className="text-sm font-semibold mx-auto">Assign a Teaching Assistant</span>
+              </Card>
             </div>
           )}
 
@@ -704,120 +654,102 @@ export default function ProfessorCourseDetailClient() {
               <div className="bg-surface rounded-2xl border border-outline-variant/40 shadow-2xl w-full max-w-md p-5 sm:p-6 space-y-4">
                 <div className="flex items-center justify-between pb-3 border-b border-outline-variant/20">
                   <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined text-primary text-xl">
-                      person_add
-                    </span>
+                    <span className="material-symbols-outlined text-primary text-xl">person_add</span>
                     <h3 className="font-bold text-base text-text-main font-display">
-                      Add Student to {course.code}
+                      Enroll Student in {course.code}
                     </h3>
                   </div>
-                  <button
-                    onClick={() => setShowAddSingleStudentModal(false)}
-                    className="p-1 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-container"
-                  >
+                  <button onClick={() => setShowAddSingleStudentModal(false)} className="p-1 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-container">
                     <span className="material-symbols-outlined text-lg">close</span>
                   </button>
                 </div>
 
-                <form onSubmit={handleAddSingleStudent} className="space-y-3.5 text-xs">
-                  <div>
-                    <label className="block font-semibold text-text-main mb-1">
-                      Student Full Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. Maya Lin"
-                      value={newStudentName}
-                      onChange={(e) => setNewStudentName(e.target.value)}
-                      className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs text-text-main outline-none focus:ring-2 focus:ring-primary/20"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold text-text-main mb-1">
-                      University Email Address *
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      placeholder="e.g. m.lin@university.edu"
-                      value={newStudentEmail}
-                      onChange={(e) => setNewStudentEmail(e.target.value)}
-                      className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs text-text-main outline-none focus:ring-2 focus:ring-primary/20"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
+                <form onSubmit={handleAddSingleStudent} className="space-y-4 text-xs">
+                  <div className="grid grid-cols-2 gap-3 bg-surface-container-low p-3 rounded-xl border border-outline-variant/30">
                     <div>
-                      <label className="block font-semibold text-text-main mb-1">
-                        Student ID / Roll No.
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="e.g. CS-340"
-                        value={newStudentId}
-                        onChange={(e) => setNewStudentId(e.target.value)}
-                        className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs font-mono uppercase text-text-main outline-none focus:ring-2 focus:ring-primary/20"
-                      />
+                      <label className="block font-semibold text-text-main mb-1">Filter by Department</label>
+                      <select value={filterDept} onChange={(e) => setFilterDept(e.target.value)} className="w-full px-2 py-1.5 bg-white border border-outline-variant/40 rounded-lg text-xs font-medium text-text-main outline-none focus:ring-1 focus:ring-primary/40">
+                        <option value="ALL">All Departments</option>
+                        {uniqueDepartments.map(d => <option key={d} value={d}>{d}</option>)}
+                      </select>
                     </div>
-
                     <div>
-                      <label className="block font-semibold text-text-main mb-1">
-                        Initial Standing
-                      </label>
-                      <select
-                        value={newStudentStatus}
-                        onChange={(e) => setNewStudentStatus(e.target.value)}
-                        className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs font-medium text-text-main outline-none focus:ring-2 focus:ring-primary/20"
-                      >
-                        <option value="ACTIVE">Active (Good Standing)</option>
-                        <option value="WARNING">Academic Warning</option>
-                        <option value="AT_RISK">At Risk</option>
+                      <label className="block font-semibold text-text-main mb-1">Filter by Semester</label>
+                      <select value={filterSem} onChange={(e) => setFilterSem(e.target.value)} className="w-full px-2 py-1.5 bg-white border border-outline-variant/40 rounded-lg text-xs font-medium text-text-main outline-none focus:ring-1 focus:ring-primary/40">
+                        <option value="ALL">All Semesters</option>
+                        {[1, 2, 3, 4, 5, 6, 7, 8].map(s => <option key={s} value={s.toString()}>Semester {s}</option>)}
                       </select>
                     </div>
                   </div>
 
                   <div>
-                    <label className="block font-semibold text-text-main mb-1">
-                      Academic Department
-                    </label>
-                    <select
-                      value={newStudentDept}
-                      onChange={(e) => setNewStudentDept(e.target.value)}
-                      className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs font-medium text-text-main outline-none focus:ring-2 focus:ring-primary/20"
-                    >
-                      <option value="Computer Science & Engineering">Computer Science &amp; Engineering</option>
-                      <option value="Artificial Intelligence & Data Science">Artificial Intelligence &amp; Data Science</option>
-                      <option value="Cyber Security & Systems">Cyber Security &amp; Systems</option>
-                      <option value="Information Technology">Information Technology</option>
-                      <option value="Electrical & Computer Engineering">Electrical &amp; Computer Engineering</option>
+                    <label className="block font-semibold text-text-main mb-1">Select Student *</label>
+                    <select required value={selectedStudentId} onChange={(e) => setSelectedStudentId(e.target.value)} size={5} className="w-full px-2 py-2 bg-white border border-outline-variant/40 rounded-xl text-xs font-medium text-text-main outline-none focus:ring-2 focus:ring-primary/20">
+                      <option value="" disabled className="text-text-muted italic bg-surface p-1">-- Select a student --</option>
+                      {filteredAvailableStudents.length === 0 && <option disabled className="text-error p-1">No students match filters</option>}
+                      {filteredAvailableStudents.map((student) => {
+                        const isEnrolled = students.some(s => s.id === student.id);
+                        return (
+                          <option key={student.id} value={student.id.toString()} disabled={isEnrolled} className={`p-1 border-b border-outline-variant/10 ${isEnrolled ? 'bg-gray-50 text-gray-400' : 'hover:bg-primary/5 cursor-pointer'}`}>
+                            {student.name} ({student.rollNo || 'No ID'}) {isEnrolled ? '- Already Enrolled' : ''}
+                          </option>
+                        );
+                      })}
                     </select>
                   </div>
 
                   <div className="pt-3 border-t border-outline-variant/20 flex items-center justify-end gap-2">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setShowAddSingleStudentModal(false)}
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      size="sm"
-                      icon="person_add"
-                      disabled={isSubmittingSingleStudent}
-                    >
-                      {isSubmittingSingleStudent ? 'Enrolling...' : 'Enroll Student'}
+                    <Button type="button" variant="ghost" size="sm" onClick={() => setShowAddSingleStudentModal(false)}>Cancel</Button>
+                    <Button type="submit" variant="primary" size="sm" icon="person_add" disabled={isSubmittingSingleStudent || !selectedStudentId}>
+                      {isSubmittingSingleStudent ? 'Enrolling...' : 'Enroll Selected Student'}
                     </Button>
                   </div>
                 </form>
               </div>
             </div>
           )}
+
+          {/* Add TA Modal */}
+          {showAddTAModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
+              <div className="bg-surface rounded-2xl border border-outline-variant/40 shadow-2xl w-full max-w-md p-5 sm:p-6 space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-outline-variant/20">
+                  <div className="flex items-center gap-2">
+                    <span className="material-symbols-outlined text-secondary text-xl">assignment_ind</span>
+                    <h3 className="font-bold text-base text-text-main font-display">
+                      Assign TA to {course.code}
+                    </h3>
+                  </div>
+                  <button onClick={() => setShowAddTAModal(false)} className="p-1 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-container">
+                    <span className="material-symbols-outlined text-lg">close</span>
+                  </button>
+                </div>
+
+                <form onSubmit={handleAssignTA} className="space-y-4 text-xs">
+                  <div>
+                    <label className="block font-semibold text-text-main mb-1">Select Teaching Assistant *</label>
+                    <select required value={selectedTAId} onChange={(e) => setSelectedTAId(e.target.value)} size={5} className="w-full px-2 py-2 bg-white border border-outline-variant/40 rounded-xl text-xs font-medium text-text-main outline-none focus:ring-2 focus:ring-primary/20">
+                      <option value="" disabled className="text-text-muted italic bg-surface p-1">-- Select an available TA --</option>
+                      {unassignedTAs.length === 0 && <option disabled className="text-error p-1">No available TAs left to assign</option>}
+                      {unassignedTAs.map((ta) => (
+                        <option key={ta.id} value={ta.id.toString()} className="p-1.5 border-b border-outline-variant/10 hover:bg-primary/5 cursor-pointer">
+                          {ta.name} ({ta.email})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="pt-3 border-t border-outline-variant/20 flex items-center justify-end gap-2">
+                    <Button type="button" variant="ghost" size="sm" onClick={() => setShowAddTAModal(false)}>Cancel</Button>
+                    <Button type="submit" variant="primary" size="sm" icon="check_circle" disabled={isSubmittingTA || !selectedTAId}>
+                      {isSubmittingTA ? 'Assigning...' : 'Assign Selected TA'}
+                    </Button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
         </div>
       </ProfessorAppShell>
     </ProfessorRoleGuard>

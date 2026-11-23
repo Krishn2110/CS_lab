@@ -1,27 +1,22 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useRouter, useParams } from 'next/navigation';
 import { ProfessorRoleGuard } from '@/components/professor/layout/ProfessorRoleGuard';
 import { ProfessorAppShell } from '@/components/professor/layout/ProfessorAppShell';
 import { Card } from '@/components/ui/Card';
-import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
 import { LoadingState } from '@/components/ui/States';
-import { submissionService } from '@/lib/services/submissionService';
-import { assignmentService } from '@/lib/services/assignmentService';
-import { AVAILABLE_TAS } from '@/lib/mock-data/users';
+import { Badge } from '@/components/ui/Badge';
 
 export default function ProfessorGradingClient() {
   const params = useParams();
-  const submissionId = params?.submissionId;
   const router = useRouter();
 
+  const [submissionId, setSubmissionId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [submission, setSubmission] = useState(null);
-  const [problem, setProblem] = useState(null);
   const [leftTab, setLeftTab] = useState('code');
   const [marks, setMarks] = useState(0);
   const [remarks, setRemarks] = useState('');
@@ -38,43 +33,75 @@ export default function ProfessorGradingClient() {
     documentation: 10,
   });
 
+  // Resolve the real ID from the browser URL when Apache serves the static "shell" page
   useEffect(() => {
-    async function loadSub() {
-      if (!submissionId) return;
-      try {
-        const sub = await submissionService.getSubmissionById(submissionId);
-        if (sub) {
-          setSubmission(sub);
-          setMarks(sub.marksAwarded ?? sub.maxMarks ?? 100);
-          setRemarks(sub.reviewerRemarks || '');
-          if (sub.gradingMethod) {
-            setGradingMode(sub.gradingMethod);
-          }
-          if (sub.rubricBreakdown) {
-            setRubric(sub.rubricBreakdown);
-          } else if (sub.marksAwarded !== undefined && sub.marksAwarded !== null) {
-            // estimate breakdown from marks
-            const pct = sub.marksAwarded / (sub.maxMarks || 100);
-            setRubric({
-              correctness: Math.round(40 * pct),
-              efficiency: Math.round(30 * pct),
-              architecture: Math.round(20 * pct),
-              documentation: Math.round(10 * pct),
-            });
-          }
-          if (sub.problemId) {
-            const prob = await assignmentService.getProblemById(sub.problemId);
-            setProblem(prob);
-          }
-        }
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
+    const segments = window.location.pathname.replace(/\/+$/, '').split('/');
+    const urlId = segments[segments.length - 1];
+    const paramId = params?.submissionId || params?.id;
+
+    const resolvedId = urlId && urlId !== 'shell' ? urlId : paramId;
+
+    if (resolvedId && resolvedId !== 'shell') {
+      setSubmissionId(resolvedId);
+    } else {
+      setLoading(false);
     }
-    loadSub();
-  }, [submissionId]);
+  }, [params?.submissionId, params?.id]);
+
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
+
+  const fetchSubmission = useCallback(async () => {
+    if (!submissionId || submissionId === 'shell') return;
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/submission-detail.php?id=${submissionId}`, {
+        headers: getAuthHeaders()
+      });
+
+      if (res.status === 401 || res.status === 403) {
+        router.push('/login');
+        return;
+      }
+
+      const textData = await res.text();
+      const result = JSON.parse(textData);
+
+      if (result.status === 'success') {
+        const sub = result.data;
+        setSubmission(sub);
+        setMarks(sub.marksAwarded ?? sub.maxMarks ?? 100);
+        setRemarks(sub.reviewerRemarks || '');
+        if (sub.gradingMethod) {
+          setGradingMode(sub.gradingMethod);
+        }
+        
+        // Estimate breakdown from marks if already graded manually
+        if (sub.marksAwarded !== undefined && sub.marksAwarded !== null) {
+          const pct = sub.marksAwarded / (sub.maxMarks || 100);
+          setRubric({
+            correctness: Math.round(40 * pct),
+            efficiency: Math.round(30 * pct),
+            architecture: Math.round(20 * pct),
+            documentation: Math.round(10 * pct),
+          });
+        }
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  }, [submissionId, router]);
+
+  useEffect(() => {
+    fetchSubmission();
+  }, [fetchSubmission]);
 
   const handleRubricChange = (key, value) => {
     const num = Math.max(0, Number(value) || 0);
@@ -96,13 +123,19 @@ export default function ProfessorGradingClient() {
     if (!submission) return;
     setSaving(true);
     try {
-      const updated = await submissionService.autoGradeSubmission(submission.id, false);
-      setSubmission(updated);
-      setMarks(updated.marksAwarded);
-      setRemarks(updated.reviewerRemarks || '');
-      setGradingMode('AUTOMATIC');
-      setNotification(`Auto-grader evaluated test telemetry: ${updated.marksAwarded}/${updated.maxMarks || 100} awarded.`);
-      setTimeout(() => setNotification(''), 3500);
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/submission-detail.php?action=auto_grade&id=${submission.id}`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ release: false }) // Just calculate, don't release
+      });
+      const data = await res.json();
+      
+      if (data.status === 'success') {
+        await fetchSubmission(); // Reload latest data
+        setGradingMode('AUTOMATIC');
+        setNotification('Auto-grader evaluated test telemetry and updated scores.');
+        setTimeout(() => setNotification(''), 3500);
+      }
     } catch (err) {
       console.error('Failed to run auto grader', err);
     } finally {
@@ -113,21 +146,27 @@ export default function ProfessorGradingClient() {
   const handleApproveAndRelease = async () => {
     setSaving(true);
     try {
-      let updated;
-      if (gradingMode === 'AUTOMATIC') {
-        updated = await submissionService.autoGradeSubmission(submission.id, true);
-      } else {
-        updated = await submissionService.manualGradeSubmission(submission.id, {
-          marksAwarded: Number(marks),
-          remarks,
-          rubricBreakdown: rubric,
-          graderName: 'Prof. Arthur Vance',
-          releaseDirectly: true,
-        });
+      let actionEndpoint = gradingMode === 'AUTOMATIC' ? 'auto_grade' : 'manual_grade';
+      
+      const payload = {
+        marksAwarded: Number(marks),
+        remarks,
+        releaseDirectly: true,
+        release: true // for auto_grade
+      };
+
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/submission-detail.php?action=${actionEndpoint}&id=${submission.id}`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      
+      if (data.status === 'success') {
+        await fetchSubmission();
+        setNotification('Grade approved and released! Student can now view marks.');
+        setTimeout(() => setNotification(''), 3500);
       }
-      setSubmission(updated);
-      setNotification('Grade approved and released! Student can now view marks.');
-      setTimeout(() => setNotification(''), 3500);
     } catch (err) {
       console.error(err);
     } finally {
@@ -138,21 +177,27 @@ export default function ProfessorGradingClient() {
   const handleSaveDraft = async () => {
     setSaving(true);
     try {
-      let updated;
-      if (gradingMode === 'AUTOMATIC') {
-        updated = await submissionService.autoGradeSubmission(submission.id, false);
-      } else {
-        updated = await submissionService.manualGradeSubmission(submission.id, {
-          marksAwarded: Number(marks),
-          remarks,
-          rubricBreakdown: rubric,
-          graderName: 'Prof. Arthur Vance',
-          releaseDirectly: false,
-        });
+      let actionEndpoint = gradingMode === 'AUTOMATIC' ? 'auto_grade' : 'manual_grade';
+      
+      const payload = {
+        marksAwarded: Number(marks),
+        remarks,
+        releaseDirectly: false,
+        release: false
+      };
+
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/submission-detail.php?action=${actionEndpoint}&id=${submission.id}`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      
+      if (data.status === 'success') {
+        await fetchSubmission();
+        setNotification('Updated score and remarks. Submission remains in pending approval.');
+        setTimeout(() => setNotification(''), 3500);
       }
-      setSubmission(updated);
-      setNotification('Updated score and remarks. Submission remains in pending approval.');
-      setTimeout(() => setNotification(''), 3500);
     } catch (err) {
       console.error(err);
     } finally {
@@ -161,20 +206,9 @@ export default function ProfessorGradingClient() {
   };
 
   const handleRequestRecheck = async () => {
-    setSaving(true);
-    try {
-      const updated = await submissionService.requestTARecheck(
-        submission.id,
-        'Please re-verify hidden test cases 4 through 7.'
-      );
-      setSubmission(updated);
-      setNotification('Flagged for TA re-evaluation.');
-      setTimeout(() => setNotification(''), 3500);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setSaving(false);
-    }
+    // In a real app, this would tag the TA in the db.
+    setNotification('Flagged for TA re-evaluation (Mock action).');
+    setTimeout(() => setNotification(''), 3500);
   };
 
   if (loading) {
@@ -300,19 +334,6 @@ export default function ProfessorGradingClient() {
 
                 <button
                   type="button"
-                  onClick={() => setLeftTab('description')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
-                    leftTab === 'description'
-                      ? 'bg-primary text-on-primary shadow-xs'
-                      : 'text-text-muted hover:text-text-main'
-                  }`}
-                >
-                  <span className="material-symbols-outlined text-[16px]">description</span>
-                  <span>Problem Specification</span>
-                </button>
-
-                <button
-                  type="button"
                   onClick={() => setLeftTab('tests')}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
                     leftTab === 'tests'
@@ -357,62 +378,6 @@ export default function ProfessorGradingClient() {
                 </Card>
               )}
 
-              {leftTab === 'description' && (
-                <Card className="p-5 flex flex-col gap-4 text-xs">
-                  <div>
-                    <h4 className="font-display font-bold text-base text-text-main mb-1">
-                      {problem?.title || submission.problemTitle}
-                    </h4>
-                    <span className="text-[11px] text-text-muted">
-                      Difficulty: <strong>{problem?.difficulty || 'MEDIUM'}</strong> • Max Marks: {submission.maxMarks}
-                    </span>
-                  </div>
-
-                  <div className="p-3.5 bg-surface-container-low rounded-xl border border-outline-variant/30">
-                    <span className="font-semibold text-text-muted uppercase tracking-wider text-[10px] block mb-1">
-                      Problem Statement
-                    </span>
-                    <p className="text-text-main leading-relaxed whitespace-pre-line text-xs font-sans">
-                      {problem?.description || 'Implement the required algorithm.'}
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div className="p-3 bg-surface-container-low rounded-xl border border-outline-variant/30">
-                      <span className="font-semibold text-text-muted uppercase tracking-wider text-[10px] block mb-1">
-                        Input Format
-                      </span>
-                      <p className="text-text-main font-mono text-[11px]">
-                        {problem?.inputFormat || 'Standard input format.'}
-                      </p>
-                    </div>
-                    <div className="p-3 bg-surface-container-low rounded-xl border border-outline-variant/30">
-                      <span className="font-semibold text-text-muted uppercase tracking-wider text-[10px] block mb-1">
-                        Output Format
-                      </span>
-                      <p className="text-text-main font-mono text-[11px]">
-                        {problem?.outputFormat || 'Formatted output result.'}
-                      </p>
-                    </div>
-                  </div>
-
-                  {problem?.constraints && (
-                    <div className="p-3 bg-surface-container-low rounded-xl border border-outline-variant/30">
-                      <span className="font-semibold text-text-muted uppercase tracking-wider text-[10px] block mb-1.5">
-                        Constraints
-                      </span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {problem.constraints.map((c, i) => (
-                          <span key={i} className="px-2 py-0.5 rounded bg-surface font-mono text-[11px] text-text-main border border-outline-variant/20">
-                            {c}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </Card>
-              )}
-
               {leftTab === 'tests' && (
                 <Card className="p-5 flex flex-col gap-4 text-xs">
                   <div className="flex items-center justify-between pb-3 border-b border-outline-variant/30">
@@ -427,45 +392,16 @@ export default function ProfessorGradingClient() {
                     <Badge variant="success">{submission.executionStatus}</Badge>
                   </div>
 
-                  {/* Sample Test Cases */}
-                  <div className="flex flex-col gap-2">
-                    <span className="font-bold text-text-main flex items-center gap-1.5 text-xs">
-                      <span className="material-symbols-outlined text-emerald-600 text-[16px]">visibility</span>
-                      <span>Public Sample Test Cases</span>
-                    </span>
-
-                    {(problem?.sampleTestCases || []).map((tc, idx) => (
-                      <div key={tc.id || idx} className="p-3 bg-surface-container-low rounded-xl border border-outline-variant/30 flex flex-col gap-1.5">
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold text-text-main text-xs">Sample Case #{idx + 1}</span>
-                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                            Passed
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2 font-mono text-[11px]">
-                          <div className="p-2 bg-surface rounded">
-                            <span className="text-[10px] font-sans font-semibold text-text-muted block">Input:</span>
-                            <pre className="whitespace-pre-wrap">{tc.input}</pre>
-                          </div>
-                          <div className="p-2 bg-surface rounded">
-                            <span className="text-[10px] font-sans font-semibold text-text-muted block">Expected:</span>
-                            <pre className="whitespace-pre-wrap text-emerald-700 font-bold">{tc.expectedOutput}</pre>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Hidden Test Cases */}
+                  {/* Hidden Test Cases Box */}
                   <div className="flex flex-col gap-2 pt-2">
                     <span className="font-bold text-primary flex items-center gap-1.5 text-xs">
                       <span className="material-symbols-outlined text-[16px]">lock</span>
-                      <span>Hidden Evaluation Test Cases ({submission.hiddenTestsPassed || 6}/{submission.hiddenTestsTotal || 6} Passed)</span>
+                      <span>Hidden Evaluation Test Cases ({submission.hiddenTestsPassed || 0}/{submission.hiddenTestsTotal || 0} Passed)</span>
                     </span>
 
                     <div className="p-3 bg-surface-container-low rounded-xl border border-outline-variant/30 flex items-center justify-between text-xs">
                       <span className="text-text-muted">Secret test suite inputs and private assertions:</span>
-                      <span className="font-bold text-emerald-700">All Security Assertions Passed</span>
+                      <span className="font-bold text-emerald-700">Executed by Auto-Grader</span>
                     </div>
                   </div>
                 </Card>
@@ -486,13 +422,13 @@ export default function ProfessorGradingClient() {
                   <div className="p-3 bg-surface-container-low rounded-xl">
                     <span className="text-[11px] text-text-muted">Execution Time</span>
                     <div className="text-base font-bold text-text-main mt-0.5">
-                      {submission.executionTimeMs} ms
+                      {submission.executionTimeMs || 0} ms
                     </div>
                   </div>
                   <div className="p-3 bg-surface-container-low rounded-xl">
                     <span className="text-[11px] text-text-muted">Memory Peak</span>
                     <div className="text-base font-bold text-text-main mt-0.5">
-                      {(submission.memoryKb / 1024).toFixed(1)} MB
+                      {((submission.memoryKb || 0) / 1024).toFixed(1)} MB
                     </div>
                   </div>
                 </div>
@@ -697,32 +633,6 @@ export default function ProfessorGradingClient() {
                   </div>
                 </div>
 
-                {/* Assigned TA Selector */}
-                <div>
-                  <label className="block text-xs font-semibold text-text-main mb-1.5">
-                    Assigned Evaluator / Teaching Assistant
-                  </label>
-                  <select
-                    value={submission.gradedBy || 'Auto Grader'}
-                    onChange={async (e) => {
-                      const newTA = e.target.value;
-                      const updated = await submissionService.assignTAGrader(submission.id, newTA);
-                      setSubmission(updated);
-                      setNotification(`Assigned grading responsibility to ${newTA}`);
-                      setTimeout(() => setNotification(''), 3000);
-                    }}
-                    className="w-full px-3.5 py-2.5 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs font-medium text-text-main outline-none focus:ring-2 focus:ring-primary/20"
-                    title="Choose TA for this submission"
-                  >
-                    <option value="Auto Grader">Auto Grader</option>
-                    {AVAILABLE_TAS.map((ta) => (
-                      <option key={ta.id} value={ta.name}>
-                        {ta.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
                 {/* Grader / TA notes */}
                 {submission.gradedBy && (
                   <div className="bg-sky-50 border border-sky-200 p-3 rounded-xl text-xs text-sky-900">
@@ -794,34 +704,6 @@ export default function ProfessorGradingClient() {
                     >
                       Request TA Recheck
                     </Button>
-                  </div>
-                </div>
-              </Card>
-
-              {/* Test Cases Details breakdown */}
-              <Card className="p-4 flex flex-col gap-3">
-                <h4 className="font-semibold text-xs text-text-main uppercase tracking-wider">
-                  Test Case Breakdown
-                </h4>
-                <div className="flex flex-col gap-2 text-xs">
-                  <div className="flex items-center justify-between p-2 rounded-lg bg-surface-container-low">
-                    <span className="flex items-center gap-1.5 font-medium">
-                      <span className="material-symbols-outlined text-emerald-600 text-[16px]">check_circle</span>
-                      <span>Public Sample Test Cases</span>
-                    </span>
-                    <span className="font-semibold text-emerald-700">
-                      {submission.sampleTestsPassed ?? 3} / {submission.sampleTestsTotal ?? 3} Passed
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between p-2 rounded-lg bg-surface-container-low">
-                    <span className="flex items-center gap-1.5 font-medium">
-                      <span className="material-symbols-outlined text-primary text-[16px]">lock</span>
-                      <span>Hidden Evaluation Test Cases</span>
-                    </span>
-                    <span className="font-semibold text-primary">
-                      {submission.hiddenTestsPassed ?? 7} / {submission.hiddenTestsTotal ?? 7} Passed
-                    </span>
                   </div>
                 </div>
               </Card>

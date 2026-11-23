@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { ProfessorRoleGuard } from '@/components/professor/layout/ProfessorRoleGuard';
 import { ProfessorAppShell } from '@/components/professor/layout/ProfessorAppShell';
 import { Card } from '@/components/ui/Card';
@@ -9,9 +10,9 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { LoadingState } from '@/components/ui/States';
-import { regradeService } from '@/lib/services/regradeService';
 
 export default function ProfessorRegradePage() {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [regrades, setRegrades] = useState([]);
   const [selectedStatus, setSelectedStatus] = useState('ALL');
@@ -23,11 +24,43 @@ export default function ProfessorRegradePage() {
   const [resolving, setResolving] = useState(false);
   const [successToast, setSuccessToast] = useState('');
 
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
+
   useEffect(() => {
     async function loadRegrades() {
       try {
-        const list = await regradeService.getAllRegradeRequests();
-        setRegrades(list);
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/regrades.php`, {
+          headers: getAuthHeaders()
+        });
+
+        if (res.status === 401 || res.status === 403) {
+          router.push('/login');
+          return;
+        }
+
+        const textResponse = await res.text();
+        let result;
+        try {
+          result = JSON.parse(textResponse);
+        } catch (e) {
+          console.error("CRITICAL PHP ERROR (Response is not JSON):", textResponse);
+          alert("The server encountered an error. Please check the browser console.");
+          setLoading(false);
+          return;
+        }
+
+        if (result.status === 'success') {
+          setRegrades(result.data || []);
+        } else {
+          console.error(result.message);
+        }
       } catch (err) {
         console.error('Failed to load regrade requests', err);
       } finally {
@@ -35,7 +68,7 @@ export default function ProfessorRegradePage() {
       }
     }
     loadRegrades();
-  }, []);
+  }, [router]);
 
   const openResolutionModal = (req) => {
     setActiveRequest(req);
@@ -49,23 +82,36 @@ export default function ProfessorRegradePage() {
     if (!activeRequest) return;
     setResolving(true);
     try {
-      const updated = await regradeService.resolveRegradeRequest(activeRequest.id, {
-        status, // 'RESOLVED' or 'REJECTED'
-        response: resolutionComment,
-        marksAdjustment: Number(marksAdjustment),
-        resolvedBy: 'Prof. Arthur Vance',
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/regrades.php`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          id: activeRequest.id,
+          status: status, // 'RESOLVED' or 'REJECTED'
+          response: resolutionComment,
+          marksAdjustment: Number(marksAdjustment)
+        })
       });
+      
+      const textResponse = await res.text();
+      const result = JSON.parse(textResponse);
 
-      setRegrades((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-      setActiveRequest(null);
-      setSuccessToast(
-        status === 'RESOLVED'
-          ? 'Regrade appeal resolved and marks updated!'
-          : 'Regrade appeal rejected with instructor remarks.'
-      );
-      setTimeout(() => setSuccessToast(''), 3500);
+      if (result.status === 'success') {
+        const updated = result.data;
+        setRegrades((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+        setActiveRequest(null);
+        setSuccessToast(
+          status === 'RESOLVED'
+            ? 'Regrade appeal resolved and marks updated!'
+            : 'Regrade appeal rejected with instructor remarks.'
+        );
+        setTimeout(() => setSuccessToast(''), 3500);
+      } else {
+        alert(result.message);
+      }
     } catch (err) {
       console.error(err);
+      alert('A network error occurred while resolving.');
     } finally {
       setResolving(false);
     }
@@ -214,8 +260,8 @@ export default function ProfessorRegradePage() {
 
                       <div className="text-xs text-text-muted mt-1">
                         Student: <span className="font-semibold text-text-main">{req.studentName}</span> ({req.studentEmail}) •{' '}
-                        Assignment: <span className="font-medium text-text-main">{req.assignmentTitle}</span> • Current Score:{' '}
-                        <span className="font-bold text-primary">{req.currentMarks} / {req.maxMarks}</span>
+                        Assignment: <span className="font-medium text-text-main">{req.assignmentTitle}</span> •{' '}
+                        Current Score: <span className="font-bold text-primary">{req.currentMarks} / {req.maxMarks}</span>
                       </div>
 
                       {/* Student Argument Box */}
@@ -286,7 +332,8 @@ export default function ProfessorRegradePage() {
               <div className="p-3 bg-surface-container-low rounded-xl border border-outline-variant/30">
                 <div className="font-semibold text-text-main">{activeRequest.subject}</div>
                 <div className="text-text-muted mt-0.5">
-                  Student: {activeRequest.studentName} • Assignment: {activeRequest.assignmentTitle}
+                  Student: <span className="font-semibold text-text-main">{activeRequest.studentName}</span> •{' '}
+                  Assignment: <span className="font-medium text-text-main">{activeRequest.assignmentTitle}</span>
                 </div>
                 <div className="mt-2 text-text-muted italic bg-surface p-2 rounded border border-outline-variant/20">
                   &quot;{activeRequest.comment}&quot;

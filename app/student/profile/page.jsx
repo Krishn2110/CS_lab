@@ -1,34 +1,108 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
-import { CURRENT_STUDENT } from '@/lib/mock-data/users';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
+import { LoadingState } from '@/components/ui/States';
 
 export default function StudentProfilePage() {
-  const [name, setName] = useState(CURRENT_STUDENT.name);
-  const [email] = useState(CURRENT_STUDENT.email);
-  const [department, setDepartment] = useState(CURRENT_STUDENT.department || 'Computer Science');
+  const router = useRouter();
+  const [profile, setProfile] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  // Form State
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [department, setDepartment] = useState('Computer Science');
   const [preferredLanguage, setPreferredLanguage] = useState('C++');
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
+  // Status State
   const [profileSaved, setProfileSaved] = useState(false);
+  const [profileError, setProfileError] = useState(null);
+  
   const [passwordSaved, setPasswordSaved] = useState(false);
   const [passwordError, setPasswordError] = useState(null);
 
-  const handleSaveProfile = (e) => {
-    e.preventDefault();
-    setProfileSaved(true);
-    setTimeout(() => setProfileSaved(false), 3000);
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
   };
 
-  const handleUpdatePassword = (e) => {
+  // Load Initial Data
+  useEffect(() => {
+    async function loadProfile() {
+      try {
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/student/profile.php`, {
+          headers: getAuthHeaders()
+        });
+
+        if (res.status === 401 || res.status === 403) {
+          router.push('/login');
+          return;
+        }
+
+        const data = await res.json();
+        if (data.status === 'success') {
+          setProfile(data.data);
+          setName(data.data.name);
+          setEmail(data.data.email);
+          setDepartment(data.data.department || 'Computer Science');
+        } else {
+          console.error("Failed to load profile:", data.message);
+        }
+      } catch (err) {
+        console.error("API connection error:", err);
+      } finally {
+        setIsLoading(false);
+      }
+    }
+    loadProfile();
+  }, [router]);
+
+  // Update Profile Details
+  const handleSaveProfile = async (e) => {
     e.preventDefault();
+    setProfileError(null);
+    setProfileSaved(false);
+
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/student/profile.php`, {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ name, department })
+      });
+      const data = await res.json();
+
+      if (data.status === 'success') {
+        setProfileSaved(true);
+        // Update local display profile
+        setProfile(prev => ({ ...prev, name, department }));
+        setTimeout(() => setProfileSaved(false), 3000);
+      } else {
+        setProfileError(data.message);
+      }
+    } catch (err) {
+      setProfileError("Network error while saving profile.");
+    }
+  };
+
+  // Update Password
+  const handleUpdatePassword = async (e) => {
+    e.preventDefault();
+    setPasswordError(null);
+    setPasswordSaved(false);
+
     if (newPassword.length < 8) {
       setPasswordError('New password must be at least 8 characters long.');
       return;
@@ -38,13 +112,43 @@ export default function StudentProfilePage() {
       return;
     }
 
-    setPasswordError(null);
-    setPasswordSaved(true);
-    setCurrentPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
-    setTimeout(() => setPasswordSaved(false), 3000);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/student/update-password.php`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ currentPassword, newPassword })
+      });
+      const data = await res.json();
+
+      if (data.status === 'success') {
+        setPasswordSaved(true);
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+        setTimeout(() => setPasswordSaved(false), 3000);
+      } else {
+        setPasswordError(data.message);
+      }
+    } catch (err) {
+      setPasswordError("Network error while updating password.");
+    }
   };
+
+  if (isLoading) {
+    return (
+      <AppShell title="Profile" subtitle="Loading profile data...">
+        <LoadingState message="Fetching academic credentials..." />
+      </AppShell>
+    );
+  }
+
+  if (!profile) {
+    return (
+      <AppShell title="Profile Error">
+        <div className="p-8 text-center text-red-500">Failed to load profile. Please refresh.</div>
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell
@@ -55,24 +159,24 @@ export default function StudentProfilePage() {
         {/* Profile Card Banner */}
         <div className="glass-card rounded-2xl p-6 border border-outline-variant/30 flex flex-col sm:flex-row items-center sm:items-start gap-6">
           <img
-            src={CURRENT_STUDENT.avatarUrl}
-            alt={CURRENT_STUDENT.name}
+            src={profile.avatarUrl}
+            alt={profile.name}
             className="w-20 h-20 rounded-full object-cover border-2 border-primary/20 shadow-md"
           />
           <div className="flex flex-col items-center sm:items-start gap-1 text-center sm:text-left">
             <div className="flex items-center gap-2">
-              <h2 className="font-display font-bold text-2xl text-text-main">{name}</h2>
+              <h2 className="font-display font-bold text-2xl text-text-main">{profile.name}</h2>
               <Badge variant="primary" size="sm">
-                {CURRENT_STUDENT.role}
+                {profile.role?.toUpperCase() || 'STUDENT'}
               </Badge>
             </div>
-            <p className="text-xs text-text-muted">{email}</p>
+            <p className="text-xs text-text-muted">{profile.email}</p>
             <div className="flex items-center gap-3 text-xs text-text-muted mt-2 font-mono">
               <span className="px-2.5 py-0.5 rounded-md bg-surface-container-high text-primary font-semibold">
-                ID: {CURRENT_STUDENT.studentId}
+                ID: {profile.id}
               </span>
               <span>•</span>
-              <span>{department}</span>
+              <span>{profile.department}</span>
             </div>
           </div>
         </div>
@@ -94,6 +198,13 @@ export default function StudentProfilePage() {
                 check_circle
               </span>
               <span>Profile information updated successfully.</span>
+            </div>
+          )}
+          
+          {profileError && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-error flex items-center gap-2">
+              <span className="material-symbols-outlined text-[18px]">error</span>
+              <span>{profileError}</span>
             </div>
           )}
 
@@ -158,7 +269,7 @@ export default function StudentProfilePage() {
               <span className="material-symbols-outlined text-[18px] text-emerald-600">
                 check_circle
               </span>
-              <span>Password has been updated.</span>
+              <span>Password has been updated successfully.</span>
             </div>
           )}
 

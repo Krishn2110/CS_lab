@@ -18,12 +18,12 @@ export const TerminalPanel = ({
           {result && (
             <span
               className={`text-[11px] px-2 py-0.5 rounded font-mono ${
-                result.executionStatus === 'ACCEPTED'
+                result.status === 'Accepted'
                   ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/60'
                   : 'bg-red-950 text-red-300 border border-red-700/60'
               }`}
             >
-              {result.executionStatus === 'ACCEPTED' ? 'Passed' : 'Failed'}
+              {result.status === 'Accepted' ? 'Passed' : 'Failed'}
             </span>
           )}
         </div>
@@ -38,10 +38,49 @@ export const TerminalPanel = ({
     );
   }
 
-  const isFailed =
-    result?.executionStatus === 'WRONG_ANSWER' ||
-    result?.executionStatus === 'COMPILE_ERROR';
-  const isAccepted = result?.executionStatus === 'ACCEPTED';
+  // Derive status directly from the PHP API response payload
+  const isFailed = result?.status === 'Wrong Answer' || result?.status === 'Compilation Error';
+  const isAccepted = result?.status === 'Accepted';
+
+  // Helper to parse the PHP consoleOutput string into structured data for the 3-column UI
+  const parseFailedCase = (output) => {
+    if (!output || !isFailed) return null;
+    
+    // Example format from PHP:
+    // Test Case #3 Failed.
+    // Expected:
+    // 0 1
+    // Got:
+    // 
+    
+    const lines = output.split('\n');
+    const testCaseNumberMatch = output.match(/Test Case #(\d+) Failed/);
+    const testCaseNumber = testCaseNumberMatch ? testCaseNumberMatch[1] : '?';
+    
+    const expectedIndex = lines.findIndex(l => l.includes('Expected:'));
+    const gotIndex = lines.findIndex(l => l.includes('Got:'));
+    
+    if (expectedIndex !== -1 && gotIndex !== -1) {
+      const expectedOutput = lines.slice(expectedIndex + 1, gotIndex).join('\n').trim();
+      const studentOutput = lines.slice(gotIndex + 1).join('\n').trim();
+      
+      return {
+        testCaseNumber,
+        input: 'Test Case Input Hidden', // PHP currently doesn't echo the input back
+        expectedOutput,
+        studentOutput: studentOutput || '(Empty Output / Time Limit Exceeded)'
+      };
+    }
+    
+    return {
+      testCaseNumber,
+      input: 'Unknown',
+      expectedOutput: 'Unknown',
+      studentOutput: output
+    };
+  };
+
+  const parsedFailure = parseFailedCase(result?.consoleOutput);
 
   return (
     <div className="w-full h-72 md:h-80 bg-[#27272a] text-white rounded-xl shadow-xl overflow-hidden flex flex-col border border-zinc-700 shrink-0">
@@ -74,7 +113,7 @@ export const TerminalPanel = ({
               >
                 {isAccepted
                   ? 'All Passed'
-                  : `${result.failedTestCases?.length || 1} Failed`}
+                  : `${result.totalTests - result.passedTests} Failed`}
               </span>
             )}
           </button>
@@ -108,7 +147,7 @@ export const TerminalPanel = ({
                 schedule
               </span>
               <span className="text-xs text-zinc-200 font-mono">
-                {result.executionTimeMs}ms
+                {result.executionTime}ms
               </span>
             </div>
           ) : null}
@@ -139,7 +178,7 @@ export const TerminalPanel = ({
           </div>
         ) : activeTab === 'console' ? (
           /* Console Output Tab */
-          <div className="h-full font-mono text-xs leading-relaxed text-zinc-200 whitespace-pre-wrap">
+          <div className={`h-full font-mono text-xs leading-relaxed whitespace-pre-wrap ${result.status === 'Compilation Error' ? 'text-red-400' : 'text-zinc-200'}`}>
             {result.consoleOutput}
           </div>
         ) : (
@@ -166,30 +205,29 @@ export const TerminalPanel = ({
                       cancel
                     </span>
                     <span className="text-red-400 font-semibold font-sans text-sm">
-                      Wrong Answer
+                      {result.status}
                     </span>
                     <span className="text-zinc-300 text-xs">
-                      — Test Case {result.failedTestCases?.[0]?.testCaseNumber || 3} of{' '}
-                      {result.totalTests} failed
+                      — {result.passedTests} of {result.totalTests} tests passed
                     </span>
                   </>
                 )}
               </div>
 
-              {isFailed && (
+              {isFailed && parsedFailure && (
                 <div className="flex items-center gap-1.5">
                   <span className="text-zinc-300 text-[11px] uppercase tracking-wider font-semibold mr-1 font-sans">
-                    Failed Cases:
+                    Failed Case:
                   </span>
                   <span className="px-2.5 py-0.5 bg-red-950/60 text-red-300 rounded border border-red-700/60 font-semibold">
-                    Case {result.failedTestCases?.[0]?.testCaseNumber || 3}
+                    Case {parsedFailure.testCaseNumber}
                   </span>
                 </div>
               )}
             </div>
 
             {/* Test Details 3 Columns matching Stitch */}
-            {isFailed && result.failedTestCases?.length > 0 ? (
+            {isFailed && result.status !== 'Compilation Error' && parsedFailure ? (
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 flex-1 min-h-0">
                 {/* 1. Input Card */}
                 <div className="bg-[#33363d] border border-zinc-700 rounded-lg p-3 flex flex-col justify-between shadow-inner">
@@ -198,12 +236,9 @@ export const TerminalPanel = ({
                       <span className="w-1.5 h-1.5 rounded-full bg-zinc-300" />
                       1. Input / Actual Test
                     </span>
-                    <span className="text-[10px] text-zinc-300 bg-[#27272a] px-1.5 py-0.5 rounded border border-zinc-600">
-                      target = 6
-                    </span>
                   </div>
                   <div className="bg-[#27272a] p-2.5 rounded border border-zinc-700 text-zinc-100 overflow-x-auto whitespace-pre font-mono leading-relaxed flex-1">
-                    {result.failedTestCases[0].input || 'nums = [3, 2, 4]\ntarget = 6'}
+                    {parsedFailure.input}
                   </div>
                 </div>
 
@@ -219,37 +254,29 @@ export const TerminalPanel = ({
                     </span>
                   </div>
                   <div className="bg-[#27272a] p-2.5 rounded border border-red-800/60 text-red-400 overflow-x-auto whitespace-pre font-mono font-medium leading-relaxed flex-1">
-                    {result.failedTestCases[0].studentOutput || '[0, 2]'}
+                    {parsedFailure.studentOutput}
                   </div>
                 </div>
 
-                {/* 3. Expected Output & Diff Card */}
+                {/* 3. Expected Output Card */}
                 <div className="bg-[#33363d] border border-zinc-700 rounded-lg p-3 flex flex-col justify-between shadow-inner">
                   <div className="flex items-center justify-between text-zinc-200 mb-2 font-sans">
                     <span className="font-semibold uppercase tracking-wider text-[11px] flex items-center gap-1.5">
                       <span className="w-1.5 h-1.5 rounded-full bg-teal-400" />
-                      3. Expected Output & Diff
-                    </span>
-                    <span className="text-zinc-200 text-[10px] font-semibold bg-[#27272a] px-1.5 py-0.5 rounded border border-zinc-600">
-                      Match Target
+                      3. Expected Output
                     </span>
                   </div>
                   <div className="bg-[#27272a] p-2.5 rounded border border-zinc-700 overflow-x-auto whitespace-pre font-mono leading-relaxed flex-1">
                     <span className="text-zinc-100">
-                      {result.failedTestCases[0].expectedOutput || 'Expected: [1, 2]'}
-                    </span>
-                    <br />
-                    <span className="text-zinc-300 text-[11px] font-sans">Diff: </span>
-                    <span className="text-zinc-100">Expected </span>
-                    <span className="bg-teal-900/50 text-teal-300 px-1 py-0.5 rounded border border-teal-600/40 font-semibold">
-                      1
-                    </span>
-                    <span className="text-zinc-100">, got </span>
-                    <span className="bg-red-950/70 text-red-300 px-1 py-0.5 rounded border border-red-700/60 font-semibold">
-                      0
+                      {parsedFailure.expectedOutput}
                     </span>
                   </div>
                 </div>
+              </div>
+            ) : isFailed && result.status === 'Compilation Error' ? (
+              <div className="flex-1 p-4 bg-red-950/20 border border-red-900/50 rounded-lg overflow-y-auto">
+                <span className="text-red-400 font-semibold font-sans mb-2 block">Compiler Error:</span>
+                <div className="whitespace-pre-wrap text-red-300">{result.consoleOutput}</div>
               </div>
             ) : (
               <div className="flex-1 flex items-center justify-center p-6 text-center text-zinc-400">

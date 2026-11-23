@@ -3,9 +3,6 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { submissionService } from '@/lib/services/submissionService';
-import { regradeService } from '@/lib/services/regradeService';
-import { authService } from '@/lib/services/authService';
 
 export const ProfessorSidebar = ({ onCloseMobile }) => {
   const pathname = usePathname();
@@ -13,15 +10,32 @@ export const ProfessorSidebar = ({ onCloseMobile }) => {
   const [pendingGradingCount, setPendingGradingCount] = useState(0);
   const [openRegradeCount, setOpenRegradeCount] = useState(0);
 
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
+
   useEffect(() => {
+    // Fetch live data from the backend to populate the notification badges
     async function loadBadges() {
       try {
-        const pending = await submissionService.getPendingApprovalSubmissions('all');
-        setPendingGradingCount(pending.length);
-
-        const regrades = await regradeService.getAllRegradeRequests();
-        const open = regrades.filter((r) => r.status === 'OPEN' || r.status === 'IN_REVIEW');
-        setOpenRegradeCount(open.length);
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/dashboard.php`, {
+          headers: getAuthHeaders()
+        });
+        
+        if (res.status === 200) {
+          const textResponse = await res.text();
+          const result = JSON.parse(textResponse);
+          
+          if (result.status === 'success') {
+            setPendingGradingCount(result.data.pendingSubmissions?.length || 0);
+            setOpenRegradeCount(result.data.regrades?.length || 0);
+          }
+        }
       } catch (err) {
         console.error('Failed to load sidebar badges', err);
       }
@@ -66,10 +80,45 @@ export const ProfessorSidebar = ({ onCloseMobile }) => {
     },
   ];
 
+  const handleLogout = async () => {
+    try {
+      const token = localStorage.getItem('auth_token');
+      
+      // 1. Call the backend to invalidate the token in the database
+      if (token) {
+        await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/auth/logout.php`, {
+          method: 'POST',
+          headers: getAuthHeaders()
+        });
+      }
+    } catch (err) {
+      console.error('Logout API failed:', err);
+    } finally {
+      // 2. ALWAYS clear local storage, even if the network request fails
+      localStorage.removeItem('auth_token');
+      localStorage.removeItem('user');
+      
+      // 3. Close the mobile menu if it's open
+      if (onCloseMobile) onCloseMobile();
+      
+      // 4. Force a hard reload to the login page to wipe React state and bfcache
+      window.location.replace('/login');
+    }
+  };
+
   const handleSwitchToStudent = () => {
-    authService.loginAsStudent();
     if (onCloseMobile) onCloseMobile();
     router.push('/student/dashboard');
+  };
+
+  const handleSwitchToTA = () => {
+    if (onCloseMobile) onCloseMobile();
+    router.push('/ta/dashboard');
+  };
+
+  const handleSwitchToAdmin = () => {
+    if (onCloseMobile) onCloseMobile();
+    router.push('/admin/dashboard');
   };
 
   return (
@@ -161,46 +210,15 @@ export const ProfessorSidebar = ({ onCloseMobile }) => {
 
       {/* Footer Links */}
       <div className="mt-auto border-t border-outline-variant/30 pt-3 flex flex-col gap-1">
+       
         <button
           type="button"
-          onClick={() => {
-            authService.loginAsTA();
-            if (onCloseMobile) onCloseMobile();
-            router.push('/ta/dashboard');
-          }}
-          className="flex items-center gap-2.5 px-3 py-1.5 text-text-muted hover:text-text-main hover:bg-surface-container-high transition-all rounded-lg text-xs font-medium cursor-pointer"
-        >
-          <span className="material-symbols-outlined text-[17px] text-secondary">assignment_ind</span>
-          <span>Switch to TA View</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            authService.loginAsAdmin();
-            if (onCloseMobile) onCloseMobile();
-            router.push('/admin/dashboard');
-          }}
-          className="flex items-center gap-2.5 px-3 py-1.5 text-text-muted hover:text-text-main hover:bg-surface-container-high transition-all rounded-lg text-xs font-medium cursor-pointer"
-        >
-          <span className="material-symbols-outlined text-[17px] text-purple-700">admin_panel_settings</span>
-          <span>Switch to Admin View</span>
-        </button>
-        <button
-          type="button"
-          onClick={handleSwitchToStudent}
-          className="flex items-center gap-2.5 px-3 py-1.5 text-text-muted hover:text-text-main hover:bg-surface-container-high transition-all rounded-lg text-xs font-medium cursor-pointer"
-        >
-          <span className="material-symbols-outlined text-[17px] text-primary">person</span>
-          <span>Switch to Student View</span>
-        </button>
-        <Link
-          href="/login"
-          onClick={onCloseMobile}
-          className="flex items-center gap-2.5 px-3 py-1.5 text-error hover:bg-error-container/40 transition-all rounded-lg text-xs font-medium mt-1"
+          onClick={handleLogout}
+          className="w-full flex items-center gap-2.5 px-3 py-1.5 text-error hover:bg-error-container/40 transition-all rounded-lg text-xs font-medium mt-1"
         >
           <span className="material-symbols-outlined text-[17px]">logout</span>
           <span>Log Out</span>
-        </Link>
+        </button>
       </div>
     </aside>
   );

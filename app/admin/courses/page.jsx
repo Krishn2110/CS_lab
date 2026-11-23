@@ -6,72 +6,76 @@ import { AdminAppShell } from '@/components/admin/layout/AdminAppShell';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { LoadingState } from '@/components/ui/States';
-import { courseService } from '@/lib/services/courseService';
-import { adminService } from '@/lib/services/adminService';
-import { AVAILABLE_TAS } from '@/lib/mock-data/users';
-
-const FACULTY_LIST = [
-  'Prof. Arthur Vance',
-  'Prof. Marcus Thorne',
-  'Dr. Clara Sterling',
-  'Prof. Jonathan Lin',
-];
 
 export default function AdminCoursesPage() {
   const [loading, setLoading] = useState(true);
   const [courses, setCourses] = useState([]);
-  const [editingStaffCourseId, setEditingStaffCourseId] = useState(null);
-  const [selectedInstructor, setSelectedInstructor] = useState('');
-  const [selectedTAs, setSelectedTAs] = useState([]);
+  const [facultyList, setFacultyList] = useState([]);
+  const [taList, setTaList] = useState([]);
+  const [activeCourseTab, setActiveCourseTab] = useState('ALL');
   const [toastMsg, setToastMsg] = useState('');
 
-  // Add Course Modal
+  // Edit Staffing State
+  const [editingStaffCourseId, setEditingStaffCourseId] = useState(null);
+  const [selectedInstructorId, setSelectedInstructorId] = useState('');
+  const [selectedTAIds, setSelectedTAIds] = useState([]);
+
+  // Add Course Modal State
   const [showAddCourse, setShowAddCourse] = useState(false);
   const [newCode, setNewCode] = useState('');
   const [newTitle, setNewTitle] = useState('');
-  const [newInstructor, setNewInstructor] = useState('Prof. Arthur Vance');
+  const [newInstructorId, setNewInstructorId] = useState('');
   const [newDescription, setNewDescription] = useState('');
   const [newCapacity, setNewCapacity] = useState('60');
-  const [newCourseType, setNewCourseType] = useState('MAJOR'); // 'MAJOR' | 'MINOR'
+  const [newCourseType, setNewCourseType] = useState('MAJOR');
   const [newMinorTrack, setNewMinorTrack] = useState('Minor in Artificial Intelligence & Data');
-  const [activeCourseTab, setActiveCourseTab] = useState('ALL'); // 'ALL' | 'MAJOR' | 'MINOR'
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
+
+  const fetchCourses = async () => {
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/admin/courses.php`, {
+        headers: getAuthHeaders()
+      });
+      const result = await res.json();
+      if (result.status === 'success') {
+        setCourses(result.data.courses);
+        setFacultyList(result.data.faculty);
+        setTaList(result.data.tas);
+        
+        // Auto-select first instructor if available
+        if (result.data.faculty.length > 0) {
+          setNewInstructorId(result.data.faculty[0].id.toString());
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load courses', err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    async function loadData() {
-      try {
-        const cList = await courseService.getAllCourses();
-        // Enrich with TA assignments default mapping if not present
-        const enriched = cList.map((c) => ({
-          ...c,
-          assignedTAs:
-            c.assignedTAs ||
-            (c.code === 'CS301'
-              ? ['Sarah Jenkins (TA)', 'Alex Chen (TA)']
-              : c.code === 'CS405'
-              ? ['Sarah Jenkins (TA)', 'Priya Patel (TA)']
-              : c.code === 'CS210'
-              ? ['David Kim (TA)']
-              : ['Sarah Jenkins (TA)']),
-        }));
-        setCourses(enriched);
-      } catch (err) {
-        console.error('Failed to load courses', err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadData();
+    fetchCourses();
   }, []);
 
   const handleOpenStaffModal = (course) => {
     setEditingStaffCourseId(course.id);
-    setSelectedInstructor(course.instructor);
-    setSelectedTAs(course.assignedTAs || []);
+    setSelectedInstructorId(course.instructor_id ? course.instructor_id.toString() : '');
+    setSelectedTAIds(course.assignedTAs ? course.assignedTAs.map(ta => ta.id.toString()) : []);
   };
 
-  const handleToggleTA = (taName) => {
-    setSelectedTAs((prev) =>
-      prev.includes(taName) ? prev.filter((t) => t !== taName) : [...prev, taName]
+  const handleToggleTA = (taIdStr) => {
+    setSelectedTAIds((prev) =>
+      prev.includes(taIdStr) ? prev.filter((id) => id !== taIdStr) : [...prev, taIdStr]
     );
   };
 
@@ -79,30 +83,30 @@ export default function AdminCoursesPage() {
     const targetCourse = courses.find((c) => c.id === editingStaffCourseId);
     if (!targetCourse) return;
 
+    if (!selectedInstructorId) {
+      alert("Please select a Lead Instructor.");
+      return;
+    }
+
     try {
-      const updatedCourses = courses.map((c) => {
-        if (c.id === editingStaffCourseId) {
-          return {
-            ...c,
-            instructor: selectedInstructor,
-            assignedTAs: selectedTAs,
-          };
-        }
-        return c;
-      });
-      setCourses(updatedCourses);
-
-      await adminService.logAuditEvent({
-        action: 'Course Staff Updated',
-        actor: 'Admin',
-        category: 'COURSE',
-        severity: 'INFO',
-        details: `Updated staffing for ${targetCourse.code}: Lead ${selectedInstructor}, TAs: ${selectedTAs.join(', ')}.`,
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/admin/courses.php?id=${editingStaffCourseId}&action=staffing`, {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          instructor_id: selectedInstructorId,
+          ta_ids: selectedTAIds
+        })
       });
 
-      setEditingStaffCourseId(null);
-      setToastMsg(`Staffing updated for ${targetCourse.code}.`);
-      setTimeout(() => setToastMsg(''), 3000);
+      const result = await res.json();
+      if (result.status === 'success') {
+        await fetchCourses(); 
+        setEditingStaffCourseId(null);
+        setToastMsg(`Staffing updated for ${targetCourse.code}.`);
+        setTimeout(() => setToastMsg(''), 3000);
+      } else {
+        alert(result.message);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -110,52 +114,53 @@ export default function AdminCoursesPage() {
 
   const handleCreateCourse = async (e) => {
     e.preventDefault();
-    if (!newCode.trim() || !newTitle.trim()) return;
+    if (!newCode.trim() || !newTitle.trim() || !newInstructorId) {
+        alert("Please fill in all required fields including the Instructor.");
+        return;
+    }
+    setIsSubmitting(true);
 
-    const newCourseObj = {
-      id: `course-${newCode.toLowerCase().replace(/\s+/g, '')}`,
-      code: newCode.trim().toUpperCase(),
-      title: newTitle.trim(),
-      instructor: newInstructor,
-      term: 'Fall 2026',
-      department: 'Department of Computer Science',
-      enrolledCount: Number(newCapacity) || 45,
-      description: newDescription.trim() || 'Laboratory course curriculum.',
-      assignedTAs: ['Sarah Jenkins (TA)'],
-      completedLabs: 0,
-      totalLabs: 10,
-      currentAverageGrade: 90,
-      courseType: newCourseType,
-      minorTrack: newCourseType === 'MINOR' ? newMinorTrack : undefined,
-      colorVariant: newCourseType === 'MINOR' ? 'secondary' : 'primary',
-    };
+    try {
+      const payload = {
+        code: newCode.trim().toUpperCase(),
+        title: newTitle.trim(),
+        instructor_id: newInstructorId, 
+        capacity: Number(newCapacity) || 60,
+        description: newDescription.trim() || 'Laboratory course curriculum.',
+        courseType: newCourseType,
+        minorTrack: newCourseType === 'MINOR' ? newMinorTrack : undefined,
+      };
 
-    // Save to courseService storage
-    await courseService.createCourse(newCourseObj);
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/admin/courses.php`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload)
+      });
+      const result = await res.json();
 
-    setCourses((prev) => [newCourseObj, ...prev]);
-    setShowAddCourse(false);
-    setNewCode('');
-    setNewTitle('');
-    setNewDescription('');
-    setNewCourseType('MAJOR');
-
-    await adminService.logAuditEvent({
-      action: `${newCourseType === 'MINOR' ? 'Minor' : 'Major'} Course Section Created`,
-      actor: 'Admin',
-      category: 'COURSE',
-      severity: 'SUCCESS',
-      details: `Created new ${newCourseType.toLowerCase()} course section ${newCourseObj.code}: ${newCourseObj.title}.`,
-    });
-
-    setToastMsg(`${newCourseType === 'MINOR' ? 'Minor' : 'Major'} course section ${newCourseObj.code} created.`);
-    setTimeout(() => setToastMsg(''), 3500);
+      if (result.status === 'success') {
+        await fetchCourses(); 
+        setShowAddCourse(false);
+        setNewCode('');
+        setNewTitle('');
+        setNewDescription('');
+        setNewCourseType('MAJOR');
+        setToastMsg(`${newCourseType === 'MINOR' ? 'Minor' : 'Major'} course section ${payload.code} created.`);
+        setTimeout(() => setToastMsg(''), 3500);
+      } else {
+        alert(result.message);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   if (loading) {
     return (
       <AdminRoleGuard>
-        <AdminAppShell title="Courses &amp; Staffing" subtitle="Loading sections...">
+        <AdminAppShell title="Courses & Staffing" subtitle="Loading sections...">
           <LoadingState message="Fetching academic course sections..." />
         </AdminAppShell>
       </AdminRoleGuard>
@@ -171,7 +176,7 @@ export default function AdminCoursesPage() {
   return (
     <AdminRoleGuard>
       <AdminAppShell
-        title="Courses &amp; Staff Allocations"
+        title="Courses & Staff Allocations"
         subtitle="Assign lead faculty members, allocate teaching assistants, and manage enrollment scopes."
         actions={
           <Button
@@ -185,7 +190,6 @@ export default function AdminCoursesPage() {
         }
       >
         <div className="flex flex-col gap-6 w-full">
-          {/* Toast Notification */}
           {toastMsg && (
             <div className="p-3.5 rounded-xl bg-purple-50 border border-purple-200 text-purple-900 text-xs font-semibold flex items-center justify-between animate-in fade-in duration-200">
               <div className="flex items-center gap-2">
@@ -198,12 +202,11 @@ export default function AdminCoursesPage() {
             </div>
           )}
 
-          {/* Header Info Banner & Tab Filters */}
           <div className="p-5 rounded-2xl bg-surface border border-outline-variant/30 flex flex-col gap-4">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div className="space-y-1">
                 <h3 className="font-bold text-base sm:text-lg text-text-main font-display">
-                  Curriculum &amp; Staff Allocations
+                  Curriculum & Staff Allocations
                 </h3>
                 <p className="text-xs text-text-muted max-w-2xl">
                   Manage core major courses and minor degree specializations. Assign lead faculty members and teaching assistants.
@@ -214,7 +217,6 @@ export default function AdminCoursesPage() {
               </div>
             </div>
 
-            {/* Filter Tabs */}
             <div className="flex items-center gap-2 pt-2 border-t border-outline-variant/20 overflow-x-auto">
               <button
                 type="button"
@@ -252,101 +254,99 @@ export default function AdminCoursesPage() {
             </div>
           </div>
 
-          {/* Courses Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {displayedCourses.map((course) => (
-              <Card
-                key={course.id}
-                className="p-5 flex flex-col justify-between border-outline-variant/30 bg-surface shadow-xs rounded-2xl gap-4 hover:border-primary/40 transition-all"
-              >
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2 mb-1 flex-wrap">
-                        <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-primary-container text-on-primary-container">
-                          {course.code}
-                        </span>
-                        {course.courseType === 'MINOR' ? (
-                          <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-200">
-                            Minor Track
-                          </span>
-                        ) : (
-                          <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-surface-container-high text-text-muted border border-outline-variant/30">
-                            Major Core
-                          </span>
-                        )}
-                        <span className="text-xs text-text-muted">{course.term}</span>
-                      </div>
-                      <h4 className="font-bold text-base text-text-main font-display">
-                        {course.title}
-                      </h4>
-                      {course.minorTrack && (
-                        <p className="text-[11px] text-purple-700 font-semibold mt-0.5">
-                          {course.minorTrack}
-                        </p>
-                      )}
-                    </div>
-                    <div className="text-right shrink-0">
-                      <span className="text-xs font-bold text-primary block">
-                        {course.enrolledCount} Students
-                      </span>
-                      <span className="text-[11px] text-text-muted">
-                        {course.completedLabs || 5}/{course.totalLabs || 10} Labs Done
-                      </span>
-                    </div>
-                  </div>
-
-                  <p className="text-xs text-text-muted line-clamp-2 leading-relaxed">
-                    {course.description}
-                  </p>
-
-                  {/* Staff Info Strip */}
-                  <div className="p-3 rounded-xl bg-surface-container-low border border-outline-variant/20 space-y-2 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="text-text-muted">Lead Instructor:</span>
-                      <span className="font-bold text-text-main flex items-center gap-1">
-                        <span className="material-symbols-outlined text-[15px] text-primary">
-                          psychology
-                        </span>
-                        <span>{course.instructor}</span>
-                      </span>
-                    </div>
-
-                    <div className="flex items-start justify-between gap-2 pt-2 border-t border-outline-variant/20">
-                      <span className="text-text-muted shrink-0">Assigned TAs:</span>
-                      <div className="flex flex-wrap gap-1 justify-end">
-                        {course.assignedTAs && course.assignedTAs.length > 0 ? (
-                          course.assignedTAs.map((ta) => (
-                            <span
-                              key={ta}
-                              className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-secondary-container text-on-secondary-container"
-                            >
-                              {ta}
-                            </span>
-                          ))
-                        ) : (
-                          <span className="text-text-muted italic text-[11px]">None assigned</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="pt-3 border-t border-outline-variant/20 flex items-center justify-between">
-                  <span className="text-[11px] text-text-muted">
-                    Average Score: <strong className="text-text-main">{course.currentAverageGrade || 90}%</strong>
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon="manage_accounts"
-                    onClick={() => handleOpenStaffModal(course)}
+            {displayedCourses.length === 0 ? (
+               <div className="col-span-1 md:col-span-2 p-8 text-center text-text-muted border border-dashed border-outline-variant/50 rounded-xl">
+                 No course sections found.
+               </div>
+            ) : (
+                displayedCourses.map((course) => (
+                  <Card
+                    key={course.id}
+                    className="p-5 flex flex-col justify-between border-outline-variant/30 bg-surface shadow-xs rounded-2xl gap-4 hover:border-primary/40 transition-all"
                   >
-                    Edit Staffing
-                  </Button>
-                </div>
-              </Card>
-            ))}
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2 mb-1 flex-wrap">
+                            <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-primary-container text-on-primary-container">
+                              {course.code}
+                            </span>
+                            {course.courseType === 'MINOR' ? (
+                              <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-200">
+                                Minor Track
+                              </span>
+                            ) : (
+                              <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-surface-container-high text-text-muted border border-outline-variant/30">
+                                Major Core
+                              </span>
+                            )}
+                            <span className="text-xs text-text-muted">{course.term}</span>
+                          </div>
+                          <h4 className="font-bold text-base text-text-main font-display">
+                            {course.title}
+                          </h4>
+                          {course.minorTrack && (
+                            <p className="text-[11px] text-purple-700 font-semibold mt-0.5">
+                              {course.minorTrack}
+                            </p>
+                          )}
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="text-xs font-bold text-primary block">
+                            {course.enrolledCount} / {course.capacity} Students
+                          </span>
+                        </div>
+                      </div>
+
+                      <p className="text-xs text-text-muted line-clamp-2 leading-relaxed">
+                        {course.description}
+                      </p>
+
+                      <div className="p-3 rounded-xl bg-surface-container-low border border-outline-variant/20 space-y-2 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="text-text-muted">Lead Instructor:</span>
+                          <span className="font-bold text-text-main flex items-center gap-1">
+                            <span className="material-symbols-outlined text-[15px] text-primary">
+                              psychology
+                            </span>
+                            <span>{course.instructor}</span>
+                          </span>
+                        </div>
+
+                        <div className="flex items-start justify-between gap-2 pt-2 border-t border-outline-variant/20">
+                          <span className="text-text-muted shrink-0">Assigned TAs:</span>
+                          <div className="flex flex-wrap gap-1 justify-end">
+                            {course.assignedTAs && course.assignedTAs.length > 0 ? (
+                              course.assignedTAs.map((ta) => (
+                                <span
+                                  key={ta.id}
+                                  className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-secondary-container text-on-secondary-container"
+                                >
+                                  {ta.name}
+                                </span>
+                              ))
+                            ) : (
+                              <span className="text-text-muted italic text-[11px]">None assigned</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="pt-3 border-t border-outline-variant/20 flex items-center justify-end">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon="manage_accounts"
+                        onClick={() => handleOpenStaffModal(course)}
+                      >
+                        Edit Staffing
+                      </Button>
+                    </div>
+                  </Card>
+                ))
+            )}
           </div>
 
           {/* Edit Staffing Modal */}
@@ -355,7 +355,7 @@ export default function AdminCoursesPage() {
               <div className="bg-surface rounded-2xl border border-outline-variant/40 shadow-2xl w-full max-w-md p-5 sm:p-6 space-y-4">
                 <div className="flex items-center justify-between pb-3 border-b border-outline-variant/20">
                   <h3 className="font-bold text-base text-text-main font-display">
-                    Course Staffing &amp; Assignments
+                    Course Staffing & Assignments
                   </h3>
                   <button
                     onClick={() => setEditingStaffCourseId(null)}
@@ -368,16 +368,18 @@ export default function AdminCoursesPage() {
                 <div className="space-y-4 text-xs">
                   <div>
                     <label className="block font-semibold text-text-main mb-1.5">
-                      Lead Faculty Member
+                      Lead Faculty Member *
                     </label>
                     <select
-                      value={selectedInstructor}
-                      onChange={(e) => setSelectedInstructor(e.target.value)}
+                      value={selectedInstructorId}
+                      onChange={(e) => setSelectedInstructorId(e.target.value)}
+                      required
                       className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs font-medium text-text-main outline-none focus:ring-2 focus:ring-primary/20"
                     >
-                      {FACULTY_LIST.map((fac) => (
-                        <option key={fac} value={fac}>
-                          {fac}
+                      <option value="" disabled>-- Select Instructor --</option>
+                      {facultyList.map((fac) => (
+                        <option key={fac.id} value={fac.id.toString()}>
+                          {fac.name}
                         </option>
                       ))}
                     </select>
@@ -385,11 +387,15 @@ export default function AdminCoursesPage() {
 
                   <div>
                     <label className="block font-semibold text-text-main mb-1.5">
-                      Assign Teaching Assistants (Check all that apply)
+                      Assign Teaching Assistants
                     </label>
-                    <div className="space-y-2 p-3 rounded-xl bg-surface-container-low border border-outline-variant/20">
-                      {AVAILABLE_TAS.filter((t) => t.name.includes('(TA)')).map((ta) => {
-                        const isChecked = selectedTAs.includes(ta.name);
+                    <div className="space-y-2 p-3 rounded-xl bg-surface-container-low border border-outline-variant/20 max-h-[200px] overflow-y-auto">
+                      {taList.length === 0 && (
+                        <div className="text-text-muted italic">No TAs available in directory.</div>
+                      )}
+                      {taList.map((ta) => {
+                        const taIdStr = ta.id.toString();
+                        const isChecked = selectedTAIds.includes(taIdStr);
                         return (
                           <label
                             key={ta.id}
@@ -398,7 +404,7 @@ export default function AdminCoursesPage() {
                             <input
                               type="checkbox"
                               checked={isChecked}
-                              onChange={() => handleToggleTA(ta.name)}
+                              onChange={() => handleToggleTA(taIdStr)}
                               className="w-4 h-4 rounded text-primary border-outline-variant/60 focus:ring-primary cursor-pointer"
                             />
                             <span>{ta.name}</span>
@@ -477,7 +483,6 @@ export default function AdminCoursesPage() {
                     </div>
                   </div>
 
-                  {/* Course Type / Classification */}
                   <div>
                     <label className="block font-semibold text-text-main mb-1">
                       Academic Degree Classification *
@@ -511,7 +516,7 @@ export default function AdminCoursesPage() {
                         <span className="material-symbols-outlined text-[18px]">verified</span>
                         <div>
                           <div className="font-bold">Minor Specialization</div>
-                          <div className="text-[10px] font-normal opacity-80">Secondary track/elective</div>
+                          <div className="text-[10px] font-normal opacity-80">Secondary track</div>
                         </div>
                       </button>
                     </div>
@@ -565,13 +570,15 @@ export default function AdminCoursesPage() {
                       Lead Instructor *
                     </label>
                     <select
-                      value={newInstructor}
-                      onChange={(e) => setNewInstructor(e.target.value)}
+                      value={newInstructorId}
+                      onChange={(e) => setNewInstructorId(e.target.value)}
+                      required
                       className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs font-medium text-text-main outline-none focus:ring-2 focus:ring-primary/20"
                     >
-                      {FACULTY_LIST.map((fac) => (
-                        <option key={fac} value={fac}>
-                          {fac}
+                      <option value="" disabled>-- Select Instructor --</option>
+                      {facultyList.map((fac) => (
+                        <option key={fac.id} value={fac.id.toString()}>
+                          {fac.name}
                         </option>
                       ))}
                     </select>
@@ -604,8 +611,9 @@ export default function AdminCoursesPage() {
                       variant="primary"
                       size="sm"
                       icon="save"
+                      disabled={isSubmitting}
                     >
-                      Create Section
+                      {isSubmitting ? 'Saving...' : 'Create Section'}
                     </Button>
                   </div>
                 </form>

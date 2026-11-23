@@ -8,8 +8,6 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { LoadingState } from '@/components/ui/States';
-import { courseService } from '@/lib/services/courseService';
-import { assignmentService } from '@/lib/services/assignmentService';
 
 function parseCSV(text) {
   const rows = [];
@@ -58,15 +56,9 @@ function parseCSV(text) {
   const headers = rows[0].map((h) => h.toLowerCase().replace(/[\s_-]/g, ''));
   const inputIdx = headers.findIndex((h) => h === 'input');
   const outputIdx = headers.findIndex((h) => h.includes('output') || h.includes('expected'));
-  const typeIdx = headers.findIndex(
-    (h) => h === 'type' || h.includes('hidden') || h.includes('visibility')
-  );
-  const explanationIdx = headers.findIndex(
-    (h) => h.includes('explain') || h.includes('desc') || h.includes('note')
-  );
-  const weightIdx = headers.findIndex(
-    (h) => h.includes('weight') || h.includes('mark') || h.includes('point')
-  );
+  const typeIdx = headers.findIndex((h) => h === 'type' || h.includes('hidden') || h.includes('visibility'));
+  const explanationIdx = headers.findIndex((h) => h.includes('explain') || h.includes('desc') || h.includes('note'));
+  const weightIdx = headers.findIndex((h) => h.includes('weight') || h.includes('mark') || h.includes('point'));
 
   const parsedTestCases = [];
   for (let r = 1; r < rows.length; r++) {
@@ -77,11 +69,7 @@ function parseCSV(text) {
     const explanation = explanationIdx !== -1 ? row[explanationIdx] || '' : '';
     const weight = weightIdx !== -1 ? Number(row[weightIdx]) || 10 : 10;
 
-    const isHidden =
-      rawType.includes('hide') ||
-      rawType.includes('priv') ||
-      rawType === 'true' ||
-      rawType === '1';
+    const isHidden = rawType.includes('hide') || rawType.includes('priv') || rawType === 'true' || rawType === '1';
 
     if (rawInput || rawOutput) {
       parsedTestCases.push({
@@ -94,33 +82,42 @@ function parseCSV(text) {
       });
     }
   }
-
   return parsedTestCases;
+}
+
+// Convert MySQL datetime (YYYY-MM-DD HH:mm:ss) to HTML datetime-local (YYYY-MM-DDTHH:mm)
+function toDateTimeLocal(mysqlDate) {
+  if (!mysqlDate) return '';
+  return mysqlDate.replace(' ', 'T').slice(0, 16);
 }
 
 function NewAssignmentForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const preselectedCourse = searchParams.get('courseId') || 'course-cs301';
+  const editId = searchParams.get('editId');
+  const isEditMode = Boolean(editId);
+  const preselectedCourse = searchParams.get('courseId') || '';
   const initialIsPractice = searchParams.get('type') === 'practice';
 
   const fileInputRef = useRef(null);
 
+  const [loadingInitial, setLoadingInitial] = useState(isEditMode);
   const [courses, setCourses] = useState([]);
   const [courseId, setCourseId] = useState(preselectedCourse);
   const [isPractice, setIsPractice] = useState(initialIsPractice);
+  const [status, setStatus] = useState('ACTIVE');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
 
   // 1. Scheduling (Start Date & Due Date)
   const now = new Date();
   const pad = (n) => String(n).padStart(2, '0');
-  const formatDateTime = (d) =>
+  const formatDateTimeLocal = (d) =>
     `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
-  const [startDate, setStartDate] = useState(formatDateTime(now));
+  const [startDate, setStartDate] = useState(formatDateTimeLocal(now));
   const weekLater = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-  const [dueDate, setDueDate] = useState(formatDateTime(weekLater));
+  const [dueDate, setDueDate] = useState(formatDateTimeLocal(weekLater));
   const [totalMarks, setTotalMarks] = useState(100);
 
   // Problem configuration
@@ -150,14 +147,6 @@ function NewAssignmentForm() {
       isHidden: false,
       weight: 15,
     },
-    {
-      id: 'tc-init-3',
-      input: '10000\n[Large stress test array]\n9999',
-      expectedOutput: '42 9958',
-      explanation: 'Stress test case for algorithmic complexity',
-      isHidden: true,
-      weight: 35,
-    },
   ]);
 
   const [csvUploadSuccess, setCsvUploadSuccess] = useState('');
@@ -165,26 +154,89 @@ function NewAssignmentForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  useEffect(() => {
-    async function loadCourses() {
-      const list = await courseService.getAllCourses();
-      setCourses(list);
-    }
-    loadCourses();
-  }, []);
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
 
-  // When practice mode is enabled, total marks is locked to 0
   useEffect(() => {
-    if (isPractice) {
+    async function loadData() {
+      try {
+        const url = isEditMode
+          ? `${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/assignments.php?id=${editId}`
+          : `${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/assignments.php`;
+
+        const res = await fetch(url, { headers: getAuthHeaders() });
+        if (res.status === 401 || res.status === 403) {
+          router.push('/login');
+          return;
+        }
+
+        const textData = await res.text();
+        const result = JSON.parse(textData);
+
+        if (result.status !== 'success') {
+          setErrorMsg(result.message || 'Failed to load data.');
+          return;
+        }
+
+        const fetchedCourses = result.data.courses || [];
+        setCourses(fetchedCourses);
+
+        if (isEditMode && result.data.assignment) {
+          const asg = result.data.assignment;
+          const prob = result.data.problem;
+          const tcs = result.data.testCases || [];
+
+          setCourseId(asg.courseId.toString());
+          setIsPractice(Boolean(asg.isPractice));
+          setStatus(asg.status || 'ACTIVE');
+          setTitle(asg.title || '');
+          setDescription(asg.description || '');
+          setStartDate(toDateTimeLocal(asg.startDate) || formatDateTimeLocal(new Date()));
+          setDueDate(toDateTimeLocal(asg.dueDate) || '');
+          setTotalMarks(asg.totalMarks ?? 0);
+
+          if (prob) {
+            setProbTitle(prob.title || '');
+            setProbDifficulty(prob.difficulty || 'MEDIUM');
+            setProbMarks(prob.marks ?? 0);
+            setProbStatement(prob.description || '');
+            setProbInputFormat(prob.inputFormat || '');
+            setProbOutputFormat(prob.outputFormat || '');
+            setProbConstraints(prob.constraints || '');
+          }
+
+          setTestCases(tcs);
+        } else if (!preselectedCourse && fetchedCourses.length > 0) {
+          setCourseId(fetchedCourses[0].id.toString());
+        }
+      } catch (err) {
+        console.error('Error loading assignment data:', err);
+        setErrorMsg('Failed to connect to the server.');
+      } finally {
+        setLoadingInitial(false);
+      }
+    }
+
+    loadData();
+  }, [editId, isEditMode, preselectedCourse, router]);
+
+  const handleTogglePracticeMode = (practice) => {
+    setIsPractice(practice);
+    if (practice) {
       setTotalMarks(0);
       setProbMarks(0);
     } else {
-      if (totalMarks === 0) setTotalMarks(100);
-      if (probMarks === 0) setProbMarks(50);
+      if (Number(totalMarks) === 0) setTotalMarks(100);
+      if (Number(probMarks) === 0) setProbMarks(50);
     }
-  }, [isPractice]);
+  };
 
-  // Handle CSV file upload
   const handleFileUpload = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -207,7 +259,7 @@ function NewAssignmentForm() {
         const hiddenCount = parsed.filter((t) => t.isHidden).length;
         const shownCount = parsed.length - hiddenCount;
         setCsvUploadSuccess(
-          `Successfully loaded ${parsed.length} test cases (${shownCount} Shown / Public, ${hiddenCount} Hidden / Secret) from "${file.name}"!`
+          `Successfully loaded ${parsed.length} test cases (${shownCount} Public, ${hiddenCount} Secret) from "${file.name}"!`
         );
       } catch (err) {
         console.error(err);
@@ -215,7 +267,6 @@ function NewAssignmentForm() {
       }
     };
     reader.readAsText(file);
-    // Reset input
     e.target.value = '';
   };
 
@@ -223,9 +274,7 @@ function NewAssignmentForm() {
     const csvContent = `input,expected_output,type,weight,explanation
 "4\n2 7 11 15\n9","0 1",shown,15,"nums[0] + nums[1] == 9, return [0, 1]"
 "3\n3 2 4\n6","1 2",shown,15,"nums[1] + nums[2] == 6"
-"2\n3 3\n6","0 1",shown,10,"Duplicate values"
-"10000\n[Large stress test array]\n9999","42 9958",hidden,30,"Performance stress test with 10k items"
-"50000\n[Worst-case reversed array]\n12345","100 48201",hidden,30,"Extreme boundary and timeout security case"`;
+"10000\n[Large stress test array]\n9999","42 9958",hidden,30,"Performance stress test"`;
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -252,8 +301,8 @@ function NewAssignmentForm() {
       ...prev,
       {
         id: `tc-manual-${Date.now().toString(36)}`,
-        input: 'New input sample',
-        expectedOutput: 'Expected output',
+        input: '',
+        expectedOutput: '',
         explanation: '',
         isHidden: false,
         weight: 10,
@@ -261,16 +310,19 @@ function NewAssignmentForm() {
     ]);
   };
 
+  const handleUpdateTestCase = (id, field, value) => {
+    setTestCases((prev) =>
+      prev.map((tc) => (tc.id === id ? { ...tc, [field]: value } : tc))
+    );
+  };
+
+  const formatForMySQL = (val) => (val ? val.replace('T', ' ') + ':00' : null);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!title.trim()) {
-      setErrorMsg('Please specify an assignment title.');
-      return;
-    }
-    if (!probTitle.trim()) {
-      setErrorMsg('Please specify at least one problem title.');
-      return;
-    }
+    if (!title.trim()) { setErrorMsg('Please specify an assignment title.'); return; }
+    if (!probTitle.trim()) { setErrorMsg('Please specify at least one problem title.'); return; }
+    if (!courseId) { setErrorMsg('Please select a course.'); return; }
     if (testCases.length === 0) {
       setErrorMsg('Please provide at least one evaluation test case (or upload via CSV).');
       return;
@@ -280,70 +332,80 @@ function NewAssignmentForm() {
     setErrorMsg('');
 
     try {
-      const sampleTestCases = testCases
-        .filter((tc) => !tc.isHidden)
-        .map((tc, idx) => ({
-          id: `tc-s-${idx + 1}`,
-          input: tc.input,
-          expectedOutput: tc.expectedOutput,
-          explanation: tc.explanation || '',
-          isHidden: false,
-        }));
+      const computedStatus = isEditMode
+        ? status
+        : new Date(startDate) > new Date()
+        ? 'SCHEDULED'
+        : 'ACTIVE';
 
-      const hiddenTestCases = testCases
-        .filter((tc) => tc.isHidden)
-        .map((tc, idx) => ({
-          id: `tc-h-${idx + 1}`,
-          input: tc.input,
-          expectedOutput: tc.expectedOutput,
-          marks: isPractice ? 0 : Number(tc.weight) || 10,
-          isHidden: true,
-        }));
+      const payload = {
+        id: isEditMode ? Number(editId) : undefined,
+        course_id: courseId,
+        title: title,
+        description: description,
+        start_date: formatForMySQL(startDate),
+        due_date: isPractice ? null : formatForMySQL(dueDate),
+        status: computedStatus,
+        max_marks: isPractice ? 0 : Number(totalMarks),
+        is_practice: isPractice ? 1 : 0,
+        problem: {
+          title: probTitle,
+          description: probStatement || 'Implement the requested algorithm according to specification.',
+          input_format: probInputFormat,
+          output_format: probOutputFormat,
+          constraints: probConstraints,
+          difficulty: probDifficulty,
+          marks: isPractice ? 0 : Number(probMarks),
+          starter_code: {
+            'C++': `#include <iostream>\nusing namespace std;\n\nint main() {\n    // Implement solution\n    return 0;\n}`,
+            'Python 3': `def main():\n    # Implement solution\n    pass\n\nif __name__ == "__main__":\n    main()\n`,
+            'Java': `public class Main {\n    public static void main(String[] args) {\n        // Implement solution\n    }\n}`,
+          },
+          test_cases: testCases.map((tc) => ({
+            input: tc.input,
+            expected_output: tc.expectedOutput,
+            is_hidden: tc.isHidden ? 1 : 0,
+            weight: isPractice ? 0 : Number(tc.weight),
+            explanation: tc.explanation || ''
+          }))
+        }
+      };
 
-      // 1. Create Problem
-      const newProb = await assignmentService.createProblem({
-        courseId,
-        problemNumber: 1,
-        title: probTitle,
-        description:
-          probStatement || 'Implement the requested algorithm according to specification.',
-        inputFormat: probInputFormat,
-        outputFormat: probOutputFormat,
-        constraints: probConstraints.split('\n').filter(Boolean),
-        difficulty: probDifficulty,
-        marks: isPractice ? 0 : Number(probMarks),
-        isPractice,
-        allowedLanguages: ['C++', 'Python 3', 'Java'],
-        starterCode: {
-          'C++': `#include <iostream>\nusing namespace std;\n\nint main() {\n    // Implement solution\n    return 0;\n}`,
-          'Python 3': `def solution():\n    # Implement solution\n    pass\n`,
-          'Java': `public class Solution {\n    public static void main(String[] args) {\n        // Implement solution\n    }\n}`,
-        },
-        sampleTestCases,
-        hiddenTestCases,
-        hiddenTestCaseCount: hiddenTestCases.length,
+      const endpoint = isEditMode
+        ? `${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/assignments.php?id=${editId}`
+        : `${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/assignments.php`;
+
+      const res = await fetch(endpoint, {
+        method: isEditMode ? 'PUT' : 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload)
       });
 
-      // 2. Create Assignment linking problem with scheduling and practice flags
-      await assignmentService.createAssignment({
-        courseId,
-        title,
-        description,
-        startDate,
-        dueDate: isPractice ? dueDate || 'Self-Paced (No Deadline)' : dueDate,
-        status: new Date(startDate) > new Date() ? 'SCHEDULED' : 'ACTIVE',
-        totalMarks: isPractice ? 0 : Number(totalMarks),
-        isPractice,
-        problemIds: [newProb.id],
-      });
+      const textData = await res.text();
+      const result = JSON.parse(textData);
 
-      router.push('/professor/assignments');
+      if (result.status === 'success') {
+        router.push('/professor/assignments');
+      } else {
+        setErrorMsg(`Failed to save: ${result.message}`);
+        setIsSubmitting(false);
+      }
     } catch (err) {
       console.error(err);
-      setErrorMsg('Failed to publish assignment. Please try again.');
+      setErrorMsg('Server connection failed. Please try again.');
       setIsSubmitting(false);
     }
   };
+
+  if (loadingInitial) {
+    return (
+      <ProfessorRoleGuard>
+        <ProfessorAppShell title="Edit Assignment" subtitle="Loading existing configuration...">
+          <LoadingState message="Loading assignment details and test cases..." />
+        </ProfessorAppShell>
+      </ProfessorRoleGuard>
+    );
+  }
 
   const shownCount = testCases.filter((t) => !t.isHidden).length;
   const hiddenCount = testCases.filter((t) => t.isHidden).length;
@@ -351,16 +413,27 @@ function NewAssignmentForm() {
   return (
     <ProfessorRoleGuard>
       <ProfessorAppShell
-        title={isPractice ? 'Author Practice Problem' : 'Author Lab Assignment'}
+        title={
+          isEditMode
+            ? isPractice
+              ? 'Edit Practice Problem'
+              : 'Edit Lab Assignment'
+            : isPractice
+            ? 'Author Practice Problem'
+            : 'Author Lab Assignment'
+        }
         subtitle={
-          isPractice
+          isEditMode
+            ? 'Update schedule, problem statement, and evaluation test cases'
+            : isPractice
             ? 'Create an ungraded self-paced practice problem with 0 marks and automated evaluation'
             : 'Schedule lab curriculum with start & due dates, configure CSV test cases, and publish to students'
         }
       >
         <form onSubmit={handleSubmit} className="flex flex-col gap-8 max-w-4xl mx-auto">
           {errorMsg && (
-            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-xs font-semibold">
+            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-xs font-semibold flex items-center gap-2">
+              <span className="material-symbols-outlined text-[18px]">error</span>
               {errorMsg}
             </div>
           )}
@@ -375,7 +448,7 @@ function NewAssignmentForm() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={() => setIsPractice(false)}
+                onClick={() => handleTogglePracticeMode(false)}
                 className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
                   !isPractice
                     ? 'border-primary bg-primary/10 ring-2 ring-primary/20 shadow-xs'
@@ -388,9 +461,7 @@ function NewAssignmentForm() {
                     <span>Graded Lab Assignment</span>
                   </span>
                   {!isPractice && (
-                    <span className="material-symbols-outlined text-primary text-[18px]">
-                      check_circle
-                    </span>
+                    <span className="material-symbols-outlined text-primary text-[18px]">check_circle</span>
                   )}
                 </div>
                 <p className="text-[11px] text-text-muted">
@@ -400,7 +471,7 @@ function NewAssignmentForm() {
 
               <button
                 type="button"
-                onClick={() => setIsPractice(true)}
+                onClick={() => handleTogglePracticeMode(true)}
                 className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
                   isPractice
                     ? 'border-emerald-600 bg-emerald-50 ring-2 ring-emerald-500/20 shadow-xs'
@@ -413,9 +484,7 @@ function NewAssignmentForm() {
                     <span>Practice Problem (Ungraded / 0 Marks)</span>
                   </span>
                   {isPractice && (
-                    <span className="material-symbols-outlined text-emerald-600 text-[18px]">
-                      check_circle
-                    </span>
+                    <span className="material-symbols-outlined text-emerald-600 text-[18px]">check_circle</span>
                   )}
                 </div>
                 <p className="text-[11px] text-emerald-700">
@@ -438,10 +507,12 @@ function NewAssignmentForm() {
                   Target Course
                 </label>
                 <select
+                  required
                   value={courseId}
                   onChange={(e) => setCourseId(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs font-medium text-text-main outline-none focus:ring-2 focus:ring-primary/20"
                 >
+                  <option value="" disabled>-- Select Course --</option>
                   {courses.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.code} — {c.title}
@@ -468,6 +539,24 @@ function NewAssignmentForm() {
                   />
                 )}
               </div>
+
+              {isEditMode && (
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-semibold text-text-main mb-1.5">
+                    Assignment Status
+                  </label>
+                  <select
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value)}
+                    className="w-full md:w-64 px-3.5 py-2.5 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs font-medium text-text-main outline-none focus:ring-2 focus:ring-primary/20"
+                  >
+                    <option value="ACTIVE">ACTIVE</option>
+                    <option value="SCHEDULED">SCHEDULED</option>
+                    <option value="DRAFT">DRAFT</option>
+                    <option value="CLOSED">CLOSED</option>
+                  </select>
+                </div>
+              )}
 
               {/* Scheduling Inputs */}
               <div>
@@ -630,7 +719,7 @@ function NewAssignmentForm() {
                   <span>3. Evaluation Test Cases (CSV Upload or Manual)</span>
                 </h2>
                 <p className="text-xs text-text-muted mt-0.5">
-                  Upload a CSV file containing test cases with their visibility type (shown / public vs hidden / secret). No manual typing required.
+                  Upload a CSV file containing test cases with their visibility type (shown / public vs hidden / secret).
                 </p>
               </div>
 
@@ -693,7 +782,6 @@ function NewAssignmentForm() {
               </div>
             </div>
 
-            {/* Alerts */}
             {csvUploadSuccess && (
               <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-800 flex items-center gap-2 mb-4">
                 <span className="material-symbols-outlined text-emerald-600">check_circle</span>
@@ -775,27 +863,44 @@ function NewAssignmentForm() {
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-mono">
-                    <div className="p-2 bg-surface rounded-lg border border-outline-variant/30">
+                    <div className="p-2 bg-surface rounded-lg border border-outline-variant/30 flex flex-col">
                       <span className="text-[10px] font-sans font-semibold text-text-muted block mb-0.5">
                         Input:
                       </span>
-                      <pre className="whitespace-pre-wrap text-[11px]">{tc.input}</pre>
+                      <textarea
+                        rows={3}
+                        value={tc.input}
+                        onChange={(e) => handleUpdateTestCase(tc.id, 'input', e.target.value)}
+                        className="w-full bg-transparent resize-y outline-none text-[11px] text-text-main placeholder:text-text-muted/40"
+                        placeholder="Enter test input data here..."
+                      />
                     </div>
-                    <div className="p-2 bg-surface rounded-lg border border-outline-variant/30">
+                    <div className="p-2 bg-surface rounded-lg border border-outline-variant/30 flex flex-col">
                       <span className="text-[10px] font-sans font-semibold text-text-muted block mb-0.5">
                         Expected Output:
                       </span>
-                      <pre className="whitespace-pre-wrap text-[11px] text-emerald-700 font-bold">
-                        {tc.expectedOutput}
-                      </pre>
+                      <textarea
+                        rows={3}
+                        value={tc.expectedOutput}
+                        onChange={(e) => handleUpdateTestCase(tc.id, 'expectedOutput', e.target.value)}
+                        className="w-full bg-transparent resize-y outline-none text-[11px] text-emerald-700 font-bold placeholder:text-emerald-700/40"
+                        placeholder="Enter expected output here..."
+                      />
                     </div>
                   </div>
 
-                  {tc.explanation && (
-                    <p className="text-[10px] text-text-muted italic">
-                      Note: {tc.explanation}
-                    </p>
-                  )}
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[10px] font-sans font-semibold text-text-muted">
+                      Explanation (Optional):
+                    </span>
+                    <input
+                      type="text"
+                      value={tc.explanation || ''}
+                      onChange={(e) => handleUpdateTestCase(tc.id, 'explanation', e.target.value)}
+                      className="w-full px-2 py-1 bg-surface border border-outline-variant/30 rounded-md text-[10px] text-text-muted outline-none focus:ring-1 focus:ring-primary/20"
+                      placeholder="Brief note about this test case..."
+                    />
+                  </div>
                 </div>
               ))}
             </div>
@@ -816,11 +921,15 @@ function NewAssignmentForm() {
               type="submit"
               variant="primary"
               size="md"
-              icon="rocket_launch"
+              icon={isEditMode ? 'save' : 'rocket_launch'}
               disabled={isSubmitting}
             >
               {isSubmitting
-                ? 'Publishing...'
+                ? isEditMode
+                  ? 'Saving Changes...'
+                  : 'Publishing...'
+                : isEditMode
+                ? 'Save Changes'
                 : isPractice
                 ? 'Publish Practice Problem'
                 : 'Publish Lab Assignment'}
@@ -837,7 +946,7 @@ export default function NewAssignmentPage() {
     <Suspense
       fallback={
         <ProfessorRoleGuard>
-          <ProfessorAppShell title="Author Lab Assignment" subtitle="Loading editor...">
+          <ProfessorAppShell title="Lab Assignment Editor" subtitle="Loading editor...">
             <LoadingState message="Loading assignment authoring studio..." />
           </ProfessorAppShell>
         </ProfessorRoleGuard>

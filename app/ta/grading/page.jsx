@@ -2,18 +2,16 @@
 
 import React, { useEffect, useState, Suspense } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useSearchParams, useRouter } from 'next/navigation';
 import { TARoleGuard } from '@/components/ta/layout/TARoleGuard';
 import { TAAppShell } from '@/components/ta/layout/TAAppShell';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { LoadingState } from '@/components/ui/States';
-import { submissionService } from '@/lib/services/submissionService';
-import { courseService } from '@/lib/services/courseService';
-import { CURRENT_TA } from '@/lib/mock-data/users';
 
 function TAGradingQueueContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const initialCourseId = searchParams.get('courseId') || 'ALL';
 
@@ -24,23 +22,44 @@ function TAGradingQueueContent() {
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [search, setSearch] = useState('');
 
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
+
   useEffect(() => {
     async function loadData() {
       try {
-        const [cList, subs] = await Promise.all([
-          courseService.getAllCourses(),
-          submissionService.getSubmissionsForTA(
-            `${CURRENT_TA.name} (TA)`,
-            CURRENT_TA.assignedCourses
-          ),
-        ]);
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/ta/submissions.php`, {
+          headers: getAuthHeaders()
+        });
 
-        const assignedCourses = cList.filter((c) =>
-          CURRENT_TA.assignedCourses.includes(c.code)
-        );
+        if (res.status === 401 || res.status === 403) {
+          router.push('/login');
+          return;
+        }
 
-        setCourses(assignedCourses);
-        setSubmissions(subs);
+        const textResponse = await res.text();
+        let result;
+        try {
+          result = JSON.parse(textResponse);
+        } catch (e) {
+          console.error("CRITICAL PHP ERROR:", textResponse);
+          alert("The server encountered an error loading the TA queue.");
+          setLoading(false);
+          return;
+        }
+
+        if (result.status === 'success') {
+          setCourses(result.data.courses || []);
+          setSubmissions(result.data.submissions || []);
+        } else {
+          console.error(result.message);
+        }
       } catch (err) {
         console.error('Failed to load TA submissions', err);
       } finally {
@@ -48,7 +67,7 @@ function TAGradingQueueContent() {
       }
     }
     loadData();
-  }, []);
+  }, [router]);
 
   const filtered = submissions.filter((sub) => {
     // Search query
@@ -63,7 +82,7 @@ function TAGradingQueueContent() {
     // Course filter
     let matchCourse = true;
     if (selectedCourse !== 'ALL') {
-      const targetCourse = courses.find((c) => c.id === selectedCourse || c.code === selectedCourse);
+      const targetCourse = courses.find((c) => c.id.toString() === selectedCourse.toString() || c.code === selectedCourse);
       if (targetCourse) {
         matchCourse = sub.courseCode === targetCourse.code || sub.courseId === targetCourse.id;
       }
@@ -152,8 +171,8 @@ function TAGradingQueueContent() {
               >
                 <option value="ALL">All Assigned Courses</option>
                 {courses.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.code} - {c.title}
+                  <option key={c.id} value={c.id.toString()}>
+                    {c.code}: {c.title}
                   </option>
                 ))}
               </select>

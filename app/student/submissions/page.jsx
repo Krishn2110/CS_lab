@@ -3,37 +3,50 @@
 import React, { useEffect, useState } from 'react';
 import { AppShell } from '@/components/layout/AppShell';
 import { SubmissionTable } from '@/components/submissions/SubmissionTable';
-import { submissionService } from '@/lib/services/submissionService';
-import { regradeService } from '@/lib/services/regradeService';
-import { authService } from '@/lib/services/authService';
 import { LoadingState, EmptyState } from '@/components/ui/States';
+// Assuming you have this Modal, or you can implement it later
 import { RegradeModal } from '@/components/regrade/RegradeModal';
 
 export default function StudentSubmissionsPage() {
   const [submissions, setSubmissions] = useState([]);
   const [regrades, setRegrades] = useState([]);
   const [selectedRegradeSub, setSelectedRegradeSub] = useState(null);
+  
   const [filterCourse, setFilterCourse] = useState('ALL');
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [search, setSearch] = useState('');
   const [isLoading, setIsLoading] = useState(true);
 
-  const loadData = async () => {
-    try {
-      const [list, rList] = await Promise.all([
-        submissionService.getAllSubmissions(),
-        regradeService.getAllRegradeRequests(),
-      ]);
-      setSubmissions(list);
-      setRegrades(rList);
-    } catch (err) {
-      console.error('Failed to load submissions', err);
-    } finally {
-      setIsLoading(false);
-    }
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
   };
 
   useEffect(() => {
+    async function loadData() {
+      try {
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/student/submissions-list.php`, {
+          headers: getAuthHeaders()
+        });
+        const data = await res.json();
+        
+        if (data.status === 'success') {
+          setSubmissions(data.data.submissions || []);
+          setRegrades(data.data.regrades || []);
+        } else {
+          console.error(data.message);
+        }
+      } catch (err) {
+        console.error('Failed to load submissions', err);
+      } finally {
+        setIsLoading(false);
+      }
+    }
+    
     loadData();
   }, []);
 
@@ -46,6 +59,7 @@ export default function StudentSubmissionsPage() {
       (filterStatus === 'GRADED' && s.status === 'VISIBLE_TO_STUDENT') ||
       (filterStatus === 'PENDING_APPROVAL' && s.status === 'GRADED_PENDING_APPROVAL') ||
       (filterStatus === 'INCOMPLETE' && s.executionStatus !== 'ACCEPTED');
+      
     const matchesSearch =
       s.problemTitle.toLowerCase().includes(search.toLowerCase()) ||
       s.assignmentTitle.toLowerCase().includes(search.toLowerCase());
@@ -59,7 +73,7 @@ export default function StudentSubmissionsPage() {
       subtitle="View execution reports, reviewer remarks, and official released grades."
     >
       <div className="flex flex-col gap-6">
-        {/* Filters and Search Bar matching Stitch glass card */}
+        {/* Filters and Search Bar */}
         <div className="glass-card rounded-2xl p-3.5 sm:p-4 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 sm:gap-4 border border-outline-variant/30">
           <div className="relative w-full md:max-w-md">
             <span className="material-symbols-outlined absolute left-4 top-1/2 -translate-y-1/2 text-text-muted text-[20px]">
@@ -98,7 +112,7 @@ export default function StudentSubmissionsPage() {
               <option value="ALL">All Statuses</option>
               <option value="GRADED">Released Grades</option>
               <option value="PENDING_APPROVAL">Awaiting Approval</option>
-              <option value="INCOMPLETE">Needs Attention</option>
+              <option value="INCOMPLETE">Needs Attention (Failed Tests)</option>
             </select>
           </div>
         </div>
@@ -127,7 +141,7 @@ export default function StudentSubmissionsPage() {
         )}
       </div>
 
-      {selectedRegradeSub && (
+      {selectedRegradeSub && RegradeModal && (
         <RegradeModal
           isOpen={Boolean(selectedRegradeSub)}
           onClose={() => setSelectedRegradeSub(null)}

@@ -2,11 +2,9 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { Breadcrumbs } from '@/components/layout/Breadcrumbs';
-import { submissionService } from '@/lib/services/submissionService';
-import { regradeService } from '@/lib/services/regradeService';
 import { LoadingState, ErrorState } from '@/components/ui/States';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -16,22 +14,67 @@ import { MonacoCodeEditor } from '@/components/ide/MonacoCodeEditor';
 
 export default function SubmissionDetailClient() {
   const params = useParams();
-  const submissionId = params?.submissionId;
+  const router = useRouter();
 
+  const [submissionId, setSubmissionId] = useState(null);
   const [submission, setSubmission] = useState(null);
   const [regradeRequest, setRegradeRequest] = useState(null);
   const [isRegradeModalOpen, setIsRegradeModalOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
+  // Resolve the real submission ID from the browser URL when Apache serves the static "shell" page
+  useEffect(() => {
+    const segments = window.location.pathname.replace(/\/+$/, '').split('/');
+    const urlId = segments[segments.length - 1];
+    const paramId = params?.submissionId || params?.id;
+
+    const resolvedId = urlId && urlId !== 'shell' ? urlId : paramId;
+
+    if (resolvedId && resolvedId !== 'shell') {
+      setSubmissionId(resolvedId);
+    } else {
+      setIsLoading(false);
+    }
+  }, [params?.submissionId, params?.id]);
+
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
+
   useEffect(() => {
     async function loadData() {
-      if (!submissionId) return;
+      if (!submissionId || submissionId === 'shell') return;
       try {
-        const sub = await submissionService.getSubmissionById(submissionId);
-        if (sub) {
-          setSubmission(sub);
-          const reg = await regradeService.getRegradeBySubmissionId(sub.id);
-          setRegradeRequest(reg);
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/student/submission-detail.php?submission_id=${submissionId}`, {
+          headers: getAuthHeaders()
+        });
+        
+        if (res.status === 401 || res.status === 403) {
+          router.push('/login');
+          return;
+        }
+
+        const textResponse = await res.text();
+        let data;
+        try {
+          data = JSON.parse(textResponse);
+        } catch (e) {
+          console.error("CRITICAL PHP ERROR:", textResponse);
+          setIsLoading(false);
+          return;
+        }
+
+        if (data.status === 'success') {
+          setSubmission(data.data.submission);
+          setRegradeRequest(data.data.regradeRequest);
+        } else {
+          console.error(data.message);
+          setSubmission(null);
         }
       } catch (err) {
         console.error('Failed to load submission detail', err);
@@ -41,7 +84,7 @@ export default function SubmissionDetailClient() {
     }
 
     loadData();
-  }, [submissionId]);
+  }, [submissionId, router]);
 
   if (isLoading) {
     return (
@@ -62,14 +105,13 @@ export default function SubmissionDetailClient() {
     );
   }
 
-  const isMarksVisible = submission.status === 'VISIBLE_TO_STUDENT';
+  const isMarksVisible = submission.status === 'APPROVED';
   const isAwaitingApproval = submission.status === 'GRADED_PENDING_APPROVAL';
   const isEligibleForRegrade = isMarksVisible && !regradeRequest;
 
   return (
     <AppShell
       title={`Submission: ${submission.problemTitle}`}
-      subtitle={`${submission.courseCode} • ${submission.assignmentTitle}`}
     >
       <div className="flex flex-col gap-6">
         <Breadcrumbs
@@ -88,7 +130,7 @@ export default function SubmissionDetailClient() {
                 {submission.courseCode}
               </span>
               <span className="text-xs text-text-muted">{submission.submittedAt}</span>
-              <span className="text-xs text-text-muted">• Language: {submission.language}</span>
+              <span className="text-xs text-text-muted">Language: {submission.language}</span>
             </div>
 
             <h2 className="font-display font-bold text-2xl text-text-main">
@@ -283,14 +325,19 @@ export default function SubmissionDetailClient() {
       </div>
 
       {/* Regrade Modal */}
-      <RegradeModal
-        isOpen={isRegradeModalOpen}
-        onClose={() => setIsRegradeModalOpen(false)}
-        submissionId={submission.id}
-        studentId={submission.studentId}
-        problemTitle={submission.problemTitle}
-        onSubmitted={(newReg) => setRegradeRequest(newReg)}
-      />
+      {isRegradeModalOpen && RegradeModal && (
+        <RegradeModal
+          isOpen={isRegradeModalOpen}
+          onClose={() => setIsRegradeModalOpen(false)}
+          submissionId={submission.id}
+          studentId={submission.studentId}
+          problemTitle={submission.problemTitle}
+          onSubmitted={(newReg) => {
+            setRegradeRequest(newReg);
+            setIsRegradeModalOpen(false);
+          }}
+        />
+      )}
     </AppShell>
   );
 }

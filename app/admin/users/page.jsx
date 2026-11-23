@@ -1,16 +1,17 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { AdminRoleGuard } from '@/components/admin/layout/AdminRoleGuard';
 import { AdminAppShell } from '@/components/admin/layout/AdminAppShell';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { LoadingState } from '@/components/ui/States';
-import { adminService } from '@/lib/services/adminService';
 import { parseStudentCSV, downloadStudentCSVTemplate } from '@/lib/utils/csvParser';
 
 export default function AdminUsersPage() {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [users, setUsers] = useState([]);
   const [search, setSearch] = useState('');
@@ -25,6 +26,7 @@ export default function AdminUsersPage() {
   const [newUserRole, setNewUserRole] = useState('STUDENT');
   const [newUserDept, setNewUserDept] = useState('Department of Computer Science');
   const [newUserStudentId, setNewUserStudentId] = useState('');
+  const [newUserSem, setNewUserSem] = useState('1'); // New Semester state
   const [newUserOffice, setNewUserOffice] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -38,6 +40,40 @@ export default function AdminUsersPage() {
   const [editingUser, setEditingUser] = useState(null);
   const [editRole, setEditRole] = useState('');
   const [editStatus, setEditStatus] = useState('ACTIVE');
+
+  // Helper to attach JWT/Token
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
+
+  useEffect(() => {
+    async function loadUsers() {
+      try {
+        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/admin/users.php`, {
+          method: 'GET',
+          headers: getAuthHeaders()
+        });
+        if (response.status === 401 || response.status === 403) {
+          router.push('/login');
+          return;
+        }
+        const result = await response.json();
+        if (result.status === 'success') {
+          setUsers(result.data);
+        }
+      } catch (err) {
+        console.error('Failed to load users', err);
+      } finally {
+        setLoading(false);
+      }
+    }
+    loadUsers();
+  }, [router]);
 
   const handleCsvFileChange = (e) => {
     const file = e.target.files?.[0];
@@ -59,56 +95,63 @@ export default function AdminUsersPage() {
     if (parsedCsvStudents.length === 0) return;
     setIsCsvImporting(true);
     try {
-      const res = await adminService.bulkCreateStudents(parsedCsvStudents);
-      setUsers(res.users);
-      setShowCsvModal(false);
-      setParsedCsvStudents([]);
-      setCsvErrors([]);
-      setToastMsg(`Successfully imported ${res.addedCount} students into the directory.`);
-      setTimeout(() => setToastMsg(''), 4000);
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/admin/users.php?action=bulk_import`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ students: parsedCsvStudents })
+      });
+      const result = await response.json();
+      
+      if (result.status === 'success') {
+        setUsers(result.data.users);
+        setShowCsvModal(false);
+        setParsedCsvStudents([]);
+        setCsvErrors([]);
+        setToastMsg(`Successfully imported ${result.data.addedCount} students into the directory.`);
+        setTimeout(() => setToastMsg(''), 4000);
+      } else {
+        alert(result.message);
+      }
     } catch (err) {
-      console.error(err);
+      console.error('CSV Import Error:', err);
     } finally {
       setIsCsvImporting(false);
     }
   };
-
-  useEffect(() => {
-    async function loadUsers() {
-      try {
-        const list = await adminService.getAllUsers();
-        setUsers(list);
-      } catch (err) {
-        console.error('Failed to load users', err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadUsers();
-  }, []);
 
   const handleCreateUser = async (e) => {
     e.preventDefault();
     if (!newUserName.trim() || !newUserEmail.trim()) return;
     setIsSubmitting(true);
     try {
-      const created = await adminService.createUser({
-        name: newUserName.trim(),
-        email: newUserEmail.trim(),
-        role: newUserRole,
-        department: newUserDept,
-        studentId: newUserRole === 'STUDENT' ? newUserStudentId || undefined : undefined,
-        office: newUserRole !== 'STUDENT' ? newUserOffice || undefined : undefined,
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/admin/users.php`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          name: newUserName.trim(),
+          email: newUserEmail.trim(),
+          role: newUserRole,
+          department: newUserDept,
+          studentId: newUserRole === 'STUDENT' ? newUserStudentId || undefined : undefined,
+          sem: newUserRole === 'STUDENT' ? newUserSem || undefined : undefined,
+          office: newUserRole !== 'STUDENT' ? newUserOffice || undefined : undefined,
+        })
       });
+      const result = await response.json();
 
-      setUsers((prev) => [created, ...prev]);
-      setShowAddModal(false);
-      setNewUserName('');
-      setNewUserEmail('');
-      setNewUserStudentId('');
-      setNewUserOffice('');
-      setToastMsg(`User ${created.name} (${created.role}) created successfully.`);
-      setTimeout(() => setToastMsg(''), 3500);
+      if (result.status === 'success') {
+        setUsers((prev) => [result.data, ...prev]);
+        setShowAddModal(false);
+        setNewUserName('');
+        setNewUserEmail('');
+        setNewUserStudentId('');
+        setNewUserSem('1');
+        setNewUserOffice('');
+        setToastMsg(`User ${result.data.name} (${result.data.role}) created successfully.`);
+        setTimeout(() => setToastMsg(''), 3500);
+      } else {
+        alert(result.message);
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -119,16 +162,19 @@ export default function AdminUsersPage() {
   const handleSaveEditUser = async () => {
     if (!editingUser) return;
     try {
-      const updated = await adminService.updateUser(editingUser.id, {
-        role: editRole,
-        status: editStatus,
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/admin/users.php?id=${editingUser.id}`, {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ role: editRole, status: editStatus })
       });
-      setUsers((prev) =>
-        prev.map((u) => (u.id === updated.id ? updated : u))
-      );
-      setEditingUser(null);
-      setToastMsg(`Updated permissions for ${updated.name}.`);
-      setTimeout(() => setToastMsg(''), 3500);
+      const result = await response.json();
+      
+      if (result.status === 'success') {
+        setUsers((prev) => prev.map((u) => (u.id === result.data.id ? result.data : u)));
+        setEditingUser(null);
+        setToastMsg(`Updated permissions for ${result.data.name}.`);
+        setTimeout(() => setToastMsg(''), 3500);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -139,10 +185,17 @@ export default function AdminUsersPage() {
       return;
     }
     try {
-      await adminService.deleteUser(user.id);
-      setUsers((prev) => prev.filter((u) => u.id !== user.id));
-      setToastMsg(`User ${user.name} removed.`);
-      setTimeout(() => setToastMsg(''), 3500);
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/admin/users.php?id=${user.id}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders()
+      });
+      const result = await response.json();
+
+      if (result.status === 'success') {
+        setUsers((prev) => prev.filter((u) => u.id !== user.id));
+        setToastMsg(`User ${user.name} removed.`);
+        setTimeout(() => setToastMsg(''), 3500);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -151,14 +204,18 @@ export default function AdminUsersPage() {
   const handleToggleStatus = async (user) => {
     const newStatus = user.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
     try {
-      const updated = await adminService.updateUser(user.id, {
-        status: newStatus,
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/admin/users.php?id=${user.id}`, {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ status: newStatus })
       });
-      setUsers((prev) =>
-        prev.map((u) => (u.id === updated.id ? updated : u))
-      );
-      setToastMsg(`${user.name} marked as ${newStatus}.`);
-      setTimeout(() => setToastMsg(''), 3000);
+      const result = await response.json();
+
+      if (result.status === 'success') {
+        setUsers((prev) => prev.map((u) => (u.id === result.data.id ? result.data : u)));
+        setToastMsg(`${user.name} marked as ${newStatus}.`);
+        setTimeout(() => setToastMsg(''), 3000);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -192,7 +249,7 @@ export default function AdminUsersPage() {
   return (
     <AdminRoleGuard>
       <AdminAppShell
-        title="User &amp; Identity Directory"
+        title="User & Identity Directory"
         subtitle="Manage faculty, student, TA, and administrator permissions and profiles."
         actions={
           <div className="flex items-center gap-2">
@@ -347,7 +404,6 @@ export default function AdminUsersPage() {
                           key={user.id}
                           className="hover:bg-primary/5 transition-colors duration-150 group"
                         >
-                          {/* User Info */}
                           <td className="py-3.5 px-4 font-semibold text-text-main">
                             <div className="flex items-center gap-3">
                               <img
@@ -364,7 +420,6 @@ export default function AdminUsersPage() {
                             </div>
                           </td>
 
-                          {/* Role Pill */}
                           <td className="py-3.5 px-4">
                             {isAdmin ? (
                               <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-900 border border-purple-200">
@@ -385,12 +440,17 @@ export default function AdminUsersPage() {
                             )}
                           </td>
 
-                          {/* Department */}
                           <td className="py-3.5 px-4 text-text-muted text-[11px] truncate max-w-[180px]">
-                            {user.department || 'Computer Science'}
+                            <div className="flex flex-col">
+                              <span className="font-semibold text-text-main">{user.department || 'Computer Science'}</span>
+                              {isStudent && (
+                                <span className="mt-0.5 opacity-80">
+                                  ID: {user.studentId || 'N/A'} {user.sem ? `• Sem ${user.sem}` : ''}
+                                </span>
+                              )}
+                            </div>
                           </td>
 
-                          {/* Status */}
                           <td className="py-3.5 px-4">
                             <button
                               type="button"
@@ -411,12 +471,10 @@ export default function AdminUsersPage() {
                             </button>
                           </td>
 
-                          {/* Last Active */}
                           <td className="py-3.5 px-4 text-text-muted font-mono text-[11px]">
-                            {user.lastActive || 'Recently'}
+                            {user.lastActive || 'Never logged in'}
                           </td>
 
-                          {/* Actions */}
                           <td className="py-3.5 px-4 text-right">
                             <div className="flex items-center justify-end gap-1.5">
                               <Button
@@ -532,17 +590,38 @@ export default function AdminUsersPage() {
                   </div>
 
                   {newUserRole === 'STUDENT' ? (
-                    <div>
-                      <label className="block font-semibold text-text-main mb-1">
-                        Student ID
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="CS-340"
-                        value={newUserStudentId}
-                        onChange={(e) => setNewUserStudentId(e.target.value)}
-                        className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs text-text-main outline-none focus:ring-2 focus:ring-primary/20"
-                      />
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold text-text-main mb-1">
+                          Student ID
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="CS-340"
+                          value={newUserStudentId}
+                          onChange={(e) => setNewUserStudentId(e.target.value)}
+                          className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs text-text-main outline-none focus:ring-2 focus:ring-primary/20"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-text-main mb-1">
+                          Semester
+                        </label>
+                        <select
+                          value={newUserSem}
+                          onChange={(e) => setNewUserSem(e.target.value)}
+                          className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs font-medium text-text-main outline-none focus:ring-2 focus:ring-primary/20"
+                        >
+                          <option value="1">1st Semester</option>
+                          <option value="2">2nd Semester</option>
+                          <option value="3">3rd Semester</option>
+                          <option value="4">4th Semester</option>
+                          <option value="5">5th Semester</option>
+                          <option value="6">6th Semester</option>
+                          <option value="7">7th Semester</option>
+                          <option value="8">8th Semester</option>
+                        </select>
+                      </div>
                     </div>
                   ) : (
                     <div>

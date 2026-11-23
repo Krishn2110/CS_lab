@@ -2,20 +2,18 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { ProfessorRoleGuard } from '@/components/professor/layout/ProfessorRoleGuard';
 import { ProfessorAppShell } from '@/components/professor/layout/ProfessorAppShell';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { LoadingState } from '@/components/ui/States';
-import { courseService } from '@/lib/services/courseService';
-import { assignmentService } from '@/lib/services/assignmentService';
-import { submissionService } from '@/lib/services/submissionService';
-import { regradeService } from '@/lib/services/regradeService';
-import { AVAILABLE_TAS } from '@/lib/mock-data/users';
+import { AVAILABLE_TAS } from '@/lib/mock-data/users'; 
 import { SubmissionInspectionCard } from '@/components/submissions/SubmissionInspectionCard';
 
 export default function ProfessorDashboardPage() {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [courses, setCourses] = useState([]);
   const [assignments, setAssignments] = useState([]);
@@ -24,47 +22,85 @@ export default function ProfessorDashboardPage() {
   const [actionSuccess, setActionSuccess] = useState('');
   const [expandedSubId, setExpandedSubId] = useState(null);
 
-  useEffect(() => {
-    async function loadData() {
-      try {
-        const [cList, aList, pList, rList] = await Promise.all([
-          courseService.getAllCourses(),
-          assignmentService.getAllAssignments(),
-          submissionService.getPendingApprovalSubmissions('all'),
-          regradeService.getAllRegradeRequests(),
-        ]);
-        setCourses(cList);
-        setAssignments(aList);
-        setPendingSubmissions(pList);
-        setRegrades(rList.filter((r) => r.status === 'OPEN' || r.status === 'IN_REVIEW'));
-      } catch (err) {
-        console.error('Failed to load dashboard data', err);
-      } finally {
-        setLoading(false);
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
+
+  const fetchDashboardData = async () => {
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/dashboard.php`, {
+        headers: getAuthHeaders()
+      });
+      
+      if (res.status === 401 || res.status === 403) {
+        router.push('/login');
+        return;
       }
+      
+      // 1. Read as text first to prevent JSON parse crashes on HTML errors
+      const textResponse = await res.text();
+      let result;
+      try {
+        result = JSON.parse(textResponse);
+      } catch (e) {
+        console.error("CRITICAL PHP ERROR (Response is not JSON):", textResponse);
+        alert("The server encountered an error loading the dashboard. Please check the browser console.");
+        setLoading(false);
+        return;
+      }
+
+      // 2. Process valid JSON
+      if (result.status === 'success') {
+        setCourses(result.data.courses || []);
+        setAssignments(result.data.assignments || []);
+        setPendingSubmissions(result.data.pendingSubmissions || []);
+        setRegrades(result.data.regrades || []);
+      } else {
+        console.error("API returned an error:", result.message);
+        alert(result.message);
+      }
+    } catch (err) {
+      console.error('Failed to load dashboard data', err);
+    } finally {
+      setLoading(false);
     }
-    loadData();
-  }, []);
+  };
+
+  useEffect(() => {
+    fetchDashboardData();
+  }, [router]);
 
   const handleAssignTA = async (subId, taName) => {
-    try {
-      await submissionService.assignTAGrader(subId, taName);
-      setPendingSubmissions((prev) =>
-        prev.map((s) => (s.id === subId ? { ...s, gradedBy: taName } : s))
-      );
-      setActionSuccess(`Assigned grading for submission to ${taName}`);
-      setTimeout(() => setActionSuccess(''), 3000);
-    } catch (err) {
-      console.error('Failed to assign TA', err);
-    }
+    setPendingSubmissions((prev) =>
+      prev.map((s) => (s.id === subId ? { ...s, gradedBy: taName } : s))
+    );
+    setActionSuccess(`Assigned grading for submission to ${taName}`);
+    setTimeout(() => setActionSuccess(''), 3000);
   };
 
   const handleQuickApprove = async (subId) => {
     try {
-      await submissionService.approveSubmission(subId);
-      setPendingSubmissions((prev) => prev.filter((s) => s.id !== subId));
-      setActionSuccess('Grade approved and released to student!');
-      setTimeout(() => setActionSuccess(''), 3000);
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/dashboard.php?action=approve_single`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ submission_id: subId })
+      });
+      
+      const textResponse = await res.text();
+      const result = JSON.parse(textResponse);
+      
+      if (result.status === 'success') {
+        setPendingSubmissions((prev) => prev.filter((s) => s.id !== subId));
+        setActionSuccess('Grade approved and released to student!');
+        setTimeout(() => setActionSuccess(''), 3000);
+      } else {
+        alert(result.message);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -72,10 +108,21 @@ export default function ProfessorDashboardPage() {
 
   const handleBatchApprove = async () => {
     try {
-      const res = await submissionService.batchApprovePending('all');
-      setPendingSubmissions([]);
-      setActionSuccess(`Successfully approved & released ${res.count} student grades!`);
-      setTimeout(() => setActionSuccess(''), 3500);
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/dashboard.php?action=batch_approve`, {
+        method: 'POST',
+        headers: getAuthHeaders()
+      });
+      
+      const textResponse = await res.text();
+      const result = JSON.parse(textResponse);
+      
+      if (result.status === 'success') {
+        setPendingSubmissions([]);
+        setActionSuccess(`Successfully approved & released ${result.data?.count || 0} student grades!`);
+        setTimeout(() => setActionSuccess(''), 3500);
+      } else {
+        alert(result.message);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -92,7 +139,6 @@ export default function ProfessorDashboardPage() {
   }
 
   const totalStudents = courses.reduce((acc, c) => acc + (c.enrolledCount || 0), 0);
-  const activeAssignments = assignments.filter((a) => a.status === 'ACTIVE');
 
   return (
     <ProfessorRoleGuard>
@@ -138,8 +184,8 @@ export default function ProfessorDashboardPage() {
                   {totalStudents}
                 </div>
                 <div className="text-[11px] text-emerald-600 font-medium flex items-center gap-1 mt-0.5">
-                  <span className="material-symbols-outlined text-[14px]">trending_up</span>
-                  <span>Across 4 courses</span>
+                  <span className="material-symbols-outlined text-[14px]">school</span>
+                  <span>Across {courses.length} courses</span>
                 </div>
               </div>
             </Card>
@@ -151,10 +197,10 @@ export default function ProfessorDashboardPage() {
               </div>
               <div className="mt-3">
                 <div className="text-2xl font-bold font-display text-text-main">
-                  {activeAssignments.length}
+                  {assignments.length}
                 </div>
                 <div className="text-[11px] text-text-muted font-medium mt-0.5">
-                  {assignments.length} total curriculum labs
+                  Currently running curriculum labs
                 </div>
               </div>
             </Card>
@@ -243,9 +289,9 @@ export default function ProfessorDashboardPage() {
               </Card>
             ) : (
               <Card className="overflow-hidden p-0 border border-outline-variant/30">
-                <div className="overflow-x-auto w-full">
-                  <table className="w-full min-w-[780px] text-left border-collapse">
-                    <thead>
+                <div className="overflow-x-auto w-full max-h-[400px]">
+                  <table className="w-full min-w-[780px] text-left border-collapse relative">
+                    <thead className="sticky top-0 z-10 bg-surface">
                       <tr className="bg-surface-container-low border-b border-outline-variant/30 text-[11px] font-semibold text-text-muted uppercase tracking-wider">
                         <th className="py-3 px-4 min-w-[140px]">Student</th>
                         <th className="py-3 px-4 min-w-[140px]">Course & Lab</th>
@@ -262,9 +308,9 @@ export default function ProfessorDashboardPage() {
                           <tr className="hover:bg-surface-container-high/40 transition-colors">
                             <td className="py-3.5 px-4 font-semibold text-text-main">
                               <div className="flex flex-col">
-                                <span>{sub.studentName || 'Alex Mercer'}</span>
+                                <span>{sub.studentName}</span>
                                 <span className="text-[10px] text-text-muted font-normal">
-                                  {sub.studentEmail || 'alex.mercer@university.edu'}
+                                  {sub.studentEmail}
                                 </span>
                               </div>
                             </td>
@@ -284,9 +330,6 @@ export default function ProfessorDashboardPage() {
                                 <span className="font-semibold text-emerald-700">
                                   {sub.passedTests}/{sub.totalTests}
                                 </span>
-                                <span className="text-[10px] text-text-muted">
-                                  ({sub.hiddenTestsPassed || 0} hidden passed)
-                                </span>
                               </div>
                             </td>
                             <td className="py-3.5 px-4 font-mono font-semibold text-sm text-text-main">
@@ -299,7 +342,6 @@ export default function ProfessorDashboardPage() {
                                 value={sub.gradedBy || 'Auto Grader'}
                                 onChange={(e) => handleAssignTA(sub.id, e.target.value)}
                                 className="px-2.5 py-1 bg-surface border border-outline-variant/40 rounded-lg text-xs font-semibold text-text-main outline-none focus:ring-1 focus:ring-primary cursor-pointer max-w-[150px] truncate shadow-xs"
-                                title="Assign a TA of your choice for this submission"
                               >
                                 <option value="Auto Grader">Auto Grader</option>
                                 {AVAILABLE_TAS.map((ta) => (
@@ -316,7 +358,6 @@ export default function ProfessorDashboardPage() {
                                   variant={expandedSubId === sub.id ? 'primary' : 'outline'}
                                   icon={expandedSubId === sub.id ? 'expand_less' : 'description'}
                                   onClick={() => setExpandedSubId(expandedSubId === sub.id ? null : sub.id)}
-                                  title="View problem description and test cases for this submission"
                                 >
                                   {expandedSubId === sub.id ? 'Hide' : 'Details'}
                                 </Button>
@@ -374,58 +415,64 @@ export default function ProfessorDashboardPage() {
               </Link>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {courses.map((course) => (
-                <Card
-                  key={course.id}
-                  className="p-5 flex flex-col justify-between hover:border-primary/40 transition-all hover:shadow-md group"
-                >
-                  <div>
-                    <div className="flex items-start justify-between mb-3">
-                      <span className="px-2.5 py-1 rounded-lg bg-primary-container text-on-primary-container font-mono font-bold text-xs">
-                        {course.code}
-                      </span>
+            {courses.length === 0 ? (
+              <Card className="p-8 text-center text-text-muted text-sm">
+                You are not currently assigned as a Lead Instructor for any courses.
+              </Card>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                {courses.map((course) => (
+                  <Card
+                    key={course.id}
+                    className="p-5 flex flex-col justify-between hover:border-primary/40 transition-all hover:shadow-md group"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between mb-3">
+                        <span className="px-2.5 py-1 rounded-lg bg-primary-container text-on-primary-container font-mono font-bold text-xs">
+                          {course.code}
+                        </span>
+                      </div>
+
+                      <h3 className="font-display font-bold text-base text-text-main group-hover:text-primary transition-colors">
+                        {course.title}
+                      </h3>
+                      <p className="text-xs text-text-muted mt-1 line-clamp-2">
+                        {course.description}
+                      </p>
                     </div>
 
-                    <h3 className="font-display font-bold text-base text-text-main group-hover:text-primary transition-colors">
-                      {course.title}
-                    </h3>
-                    <p className="text-xs text-text-muted mt-1 line-clamp-2">
-                      {course.description}
-                    </p>
-                  </div>
+                    <div className="mt-5 pt-4 border-t border-outline-variant/30 flex flex-col gap-3">
+                      <div className="flex items-center justify-between text-xs text-text-muted">
+                        <span className="flex items-center gap-1 font-medium">
+                          <span className="material-symbols-outlined text-[16px]">person</span>
+                          <span>{course.enrolledCount} Students</span>
+                        </span>
+                        <span className="font-semibold text-primary">
+                          Capacity: {course.capacity}
+                        </span>
+                      </div>
 
-                  <div className="mt-5 pt-4 border-t border-outline-variant/30 flex flex-col gap-3">
-                    <div className="flex items-center justify-between text-xs text-text-muted">
-                      <span className="flex items-center gap-1 font-medium">
-                        <span className="material-symbols-outlined text-[16px]">person</span>
-                        <span>{course.enrolledCount} Students</span>
-                      </span>
-                      <span className="font-semibold text-primary">
-                        Avg: {course.currentAverageGrade}%
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <Link
+                          href={`/professor/courses/${course.id}`}
+                          className="flex-1 py-2.5 px-4 rounded-xl text-xs font-semibold bg-surface hover:bg-surface-container-low text-text-main flex items-center justify-center gap-1.5 transition-all border border-outline-variant/40 shadow-xs hover:border-primary/40"
+                        >
+                          <span>Manage Course</span>
+                          <span className="material-symbols-outlined text-[15px]">arrow_forward</span>
+                        </Link>
+                        <Link
+                          href={`/professor/assignments/new?courseId=${course.id}`}
+                          className="p-2.5 rounded-xl bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container transition-all shadow-xs flex items-center justify-center"
+                          title="Add Assignment"
+                        >
+                          <span className="material-symbols-outlined text-[18px]">add</span>
+                        </Link>
+                      </div>
                     </div>
-
-                    <div className="flex items-center gap-2">
-                      <Link
-                        href={`/professor/courses/${course.id}`}
-                        className="flex-1 py-2.5 px-4 rounded-xl text-xs font-semibold bg-surface hover:bg-surface-container-low text-text-main flex items-center justify-center gap-1.5 transition-all border border-outline-variant/40 shadow-xs hover:border-primary/40"
-                      >
-                        <span>Manage Course</span>
-                        <span className="material-symbols-outlined text-[15px]">arrow_forward</span>
-                      </Link>
-                      <Link
-                        href={`/professor/assignments/new?courseId=${course.id}`}
-                        className="p-2.5 rounded-xl bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container transition-all shadow-xs flex items-center justify-center"
-                        title="Add Assignment"
-                      >
-                        <span className="material-symbols-outlined text-[18px]">add</span>
-                      </Link>
-                    </div>
-                  </div>
-                </Card>
-              ))}
-            </div>
+                  </Card>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Open Regrade Requests Section */}
@@ -461,8 +508,9 @@ export default function ProfessorDashboardPage() {
                   <Card key={reg.id} className="p-5 flex flex-col justify-between">
                     <div>
                       <div className="flex items-center justify-between mb-2">
-                        <span className="font-semibold text-xs text-primary">
-                          {reg.courseCode} • {reg.studentName}
+                        <span className="font-semibold text-xs text-primary flex gap-2">
+                          <span className="font-mono bg-primary/10 px-1.5 rounded">{reg.courseCode}</span>
+                          {reg.studentName}
                         </span>
                         <Badge variant="warning">{reg.status}</Badge>
                       </div>
@@ -470,13 +518,14 @@ export default function ProfessorDashboardPage() {
                       <p className="text-xs text-text-muted mt-1.5 italic bg-surface-container-low p-2.5 rounded-lg border border-outline-variant/30">
                         &quot;{reg.comment}&quot;
                       </p>
-                      <div className="mt-2 text-[11px] text-text-muted">
-                        Assignment: <span className="font-medium text-text-main">{reg.assignmentTitle}</span> • Current Score: <span className="font-semibold text-primary">{reg.currentMarks}/{reg.maxMarks}</span>
+                      <div className="mt-2 text-[11px] text-text-muted flex justify-between">
+                        <span>Assignment: <span className="font-medium text-text-main">{reg.assignmentTitle}</span></span>
+                        <span>Current Score: <span className="font-semibold text-primary">{reg.currentMarks}/{reg.maxMarks}</span></span>
                       </div>
                     </div>
                     <div className="mt-4 pt-3 border-t border-outline-variant/20 flex items-center justify-between">
                       <span className="text-[11px] text-text-muted">{reg.createdAt}</span>
-                      <Link href={`/professor/regrade`}>
+                      <Link href={`/professor/grading/${reg.id}`}>
                         <Button size="sm" variant="primary" icon="rate_review">
                           Resolve Appeal
                         </Button>

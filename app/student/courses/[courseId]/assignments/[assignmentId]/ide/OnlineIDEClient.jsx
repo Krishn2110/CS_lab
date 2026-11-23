@@ -8,19 +8,17 @@ import { IDETopBar } from '@/components/ide/IDETopBar';
 import { ProblemDescriptionPanel } from '@/components/ide/ProblemDescriptionPanel';
 import { MonacoCodeEditor } from '@/components/ide/MonacoCodeEditor';
 import { TerminalPanel } from '@/components/ide/TerminalPanel';
-import { courseService } from '@/lib/services/courseService';
-import { assignmentService } from '@/lib/services/assignmentService';
-import { executionService } from '@/lib/services/executionService';
 import { LoadingState, ErrorState } from '@/components/ui/States';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 
 export default function OnlineIDEClient() {
   const params = useParams();
-  const courseId = params?.courseId;
-  const assignmentId = params?.assignmentId;
   const searchParams = useSearchParams();
   const router = useRouter();
+
+  const [courseId, setCourseId] = useState(null);
+  const [assignmentId, setAssignmentId] = useState(null);
 
   const [course, setCourse] = useState(null);
   const [assignment, setAssignment] = useState(null);
@@ -38,30 +36,83 @@ export default function OnlineIDEClient() {
 
   const [isLoading, setIsLoading] = useState(true);
 
-  // Load course, assignment, and problems
+  // Resolve real courseId and assignmentId from browser URL when Apache serves the static "shell" page
+  useEffect(() => {
+    const segments = window.location.pathname.replace(/\/+$/, '').split('/');
+    const coursesIdx = segments.indexOf('courses');
+    const assignmentsIdx = segments.indexOf('assignments');
+
+    const urlCourseId = coursesIdx !== -1 ? segments[coursesIdx + 1] : null;
+    const urlAssignmentId = assignmentsIdx !== -1 ? segments[assignmentsIdx + 1] : null;
+
+    const resolvedCourseId = urlCourseId && urlCourseId !== 'shell' ? urlCourseId : params?.courseId;
+    const resolvedAssignmentId = urlAssignmentId && urlAssignmentId !== 'shell' ? urlAssignmentId : params?.assignmentId;
+
+    if (
+      resolvedCourseId &&
+      resolvedCourseId !== 'shell' &&
+      resolvedAssignmentId &&
+      resolvedAssignmentId !== 'shell'
+    ) {
+      setCourseId(resolvedCourseId);
+      setAssignmentId(resolvedAssignmentId);
+    } else {
+      setIsLoading(false);
+    }
+  }, [params?.courseId, params?.assignmentId]);
+
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
+
   useEffect(() => {
     async function loadData() {
-      if (!courseId || !assignmentId) return;
+      if (!courseId || !assignmentId || courseId === 'shell' || assignmentId === 'shell') return;
       try {
-        const [c, asg, pList] = await Promise.all([
-          courseService.getCourseById(courseId),
-          assignmentService.getAssignmentById(assignmentId),
-          assignmentService.getProblemsForAssignment(assignmentId),
-        ]);
-        setCourse(c);
-        setAssignment(asg);
-        setProblems(pList || []);
+        const res = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL}/api/student/ide-init.php?course_id=${courseId}&assignment_id=${assignmentId}`,
+          { headers: getAuthHeaders() }
+        );
 
-        // Pick requested problem or first problem
-        const targetProblemId = searchParams.get('problemId');
-        const activeProblem =
-          (pList || []).find((p) => p.id === targetProblemId) || (pList && pList[0]) || null;
+        if (res.status === 401 || res.status === 403) {
+          router.push('/login');
+          return;
+        }
 
-        setCurrentProblem(activeProblem);
-        if (activeProblem) {
-          const defaultLang = activeProblem.allowedLanguages?.[0] || 'C++';
-          setSelectedLanguage(defaultLang);
-          setCode(activeProblem.starterCode?.[defaultLang] || '');
+        const textResponse = await res.text();
+        let result;
+        try {
+          result = JSON.parse(textResponse);
+        } catch (e) {
+          console.error("CRITICAL PHP ERROR:", textResponse);
+          alert("The server encountered an error loading the IDE workspace.");
+          setIsLoading(false);
+          return;
+        }
+
+        if (result.status === 'success') {
+          setCourse(result.data.course);
+          setAssignment(result.data.assignment);
+          
+          const pList = result.data.problems || [];
+          setProblems(pList);
+
+          const targetProblemId = parseInt(searchParams.get('problemId'), 10);
+          const activeProblem = pList.find((p) => p.id === targetProblemId) || pList[0] || null;
+
+          setCurrentProblem(activeProblem);
+          if (activeProblem) {
+            const defaultLang = activeProblem.allowedLanguages?.[0] || 'C++';
+            setSelectedLanguage(defaultLang);
+            setCode(activeProblem.starterCode?.[defaultLang] || '');
+          }
+        } else {
+          console.error(result.message);
         }
       } catch (err) {
         console.error('Failed to load IDE data', err);
@@ -71,9 +122,8 @@ export default function OnlineIDEClient() {
     }
 
     loadData();
-  }, [courseId, assignmentId, searchParams]);
+  }, [courseId, assignmentId, searchParams, router]);
 
-  // When problem or language changes, update code
   const handleProblemChange = (prob) => {
     setCurrentProblem(prob);
     const lang = prob.allowedLanguages?.includes(selectedLanguage)
@@ -82,6 +132,8 @@ export default function OnlineIDEClient() {
     setSelectedLanguage(lang);
     setCode(prob.starterCode?.[lang] || '');
     setExecutionResult(null);
+    
+    router.replace(`/student/courses/${courseId}/assignments/${assignmentId}/ide?problemId=${prob.id}`, { scroll: false });
   };
 
   const handleLanguageChange = (newLang) => {
@@ -91,13 +143,37 @@ export default function OnlineIDEClient() {
     }
   };
 
-  // Mock Run Action
   const handleRun = async () => {
     if (!currentProblem) return;
     setIsRunning(true);
     try {
-      const res = await executionService.runCode(currentProblem, selectedLanguage, code);
-      setExecutionResult(res);
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/student/execute-code.php?action=run`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          problemId: currentProblem.id,
+          language: selectedLanguage,
+          code: code
+        })
+      });
+      
+      const textResponse = await res.text();
+      console.log(textResponse);
+      let data;
+      try {
+        data = JSON.parse(textResponse);
+      } catch (parseError) {
+        console.error("PHP CRITICAL ERROR:", textResponse);
+        alert("Execution encountered a system error. Please check the browser console.");
+        setIsRunning(false);
+        return;
+      }
+
+      if (data.status === 'success') {
+        setExecutionResult(data.data);
+      } else {
+        alert(data.message);
+      }
     } catch (e) {
       console.error('Run failed', e);
     } finally {
@@ -105,20 +181,40 @@ export default function OnlineIDEClient() {
     }
   };
 
-  // Mock Submit Action
   const handleSubmit = async () => {
     if (!currentProblem || !assignment || !course) return;
     setIsSubmitting(true);
     try {
-      const sub = await executionService.submitCode(
-        currentProblem,
-        assignment.title,
-        course.code,
-        selectedLanguage,
-        code
-      );
-      setNewSubmissionId(sub.id);
-      setShowSubmitModal(true);
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/student/execute-code.php?action=submit`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          problemId: currentProblem.id,
+          problemTitle: currentProblem.title,
+          assignmentId: assignment.id,
+          language: selectedLanguage,
+          code: code
+        })
+      });
+      
+      const textResponse = await res.text();
+      let data;
+      try {
+        data = JSON.parse(textResponse);
+      } catch (parseError) {
+        console.error("PHP CRITICAL ERROR:", textResponse);
+        alert("Submission encountered a system error. Please check the browser console.");
+        setIsSubmitting(false);
+        return;
+      }
+      
+      if (data.status === 'success') {
+        setExecutionResult(data.data);
+        setNewSubmissionId(data.data.submissionId);
+        setShowSubmitModal(true);
+      } else {
+        alert(data.message);
+      }
     } catch (e) {
       console.error('Submit failed', e);
     } finally {
@@ -141,18 +237,19 @@ export default function OnlineIDEClient() {
           title="Problem Not Found"
           message="Unable to load the requested programming problem workspace."
         />
+        <div className="flex justify-center mt-4">
+          <Button variant="secondary" onClick={() => router.back()}>Go Back</Button>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden flex bg-background text-text-main font-body w-full overflow-x-hidden">
-      {/* Desktop Sidebar */}
       <div className="hidden md:flex fixed left-0 top-0 h-screen w-64 z-30">
         <Sidebar />
       </div>
 
-      {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="md:hidden fixed inset-0 z-50 flex">
           <div
@@ -166,20 +263,17 @@ export default function OnlineIDEClient() {
         </div>
       )}
 
-      {/* Main Workspace */}
       <main className="flex-1 ml-0 md:ml-64 flex flex-col min-h-screen lg:h-screen bg-background overflow-y-auto lg:overflow-hidden p-3 sm:p-4 md:p-6 gap-3 sm:gap-4 w-full min-w-0">
-        {/* Mobile Header Bar with back link & drawer trigger */}
         <div className="flex md:hidden items-center justify-between pb-2 border-b border-outline-variant/30">
           <div className="flex items-center gap-2">
             <button
               onClick={() => setMobileMenuOpen(true)}
               className="p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-container-high transition-colors"
-              aria-label="Toggle navigation menu"
             >
               <span className="material-symbols-outlined text-[22px]">menu</span>
             </button>
             <span className="font-display font-bold text-sm text-primary">
-              {course.code} • IDE
+              {course.code} IDE
             </span>
           </div>
           <Link
@@ -191,15 +285,14 @@ export default function OnlineIDEClient() {
           </Link>
         </div>
 
-        {/* Multi-Problem Switcher Bar */}
         {problems.length > 1 && (
           <div className="flex items-center gap-2 overflow-x-auto pb-1 shrink-0 select-none w-full">
             <span className="text-xs font-semibold text-text-muted mr-1 shrink-0">Problems:</span>
-            {problems.map((prob) => {
+            {problems.map((prob, index) => {
               const isSelected = prob.id === currentProblem.id;
               return (
                 <button
-                  key={prob.id}
+                  key={`prob-${prob.id}-${index}`}
                   onClick={() => handleProblemChange(prob)}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer shrink-0 ${
                     isSelected
@@ -217,14 +310,11 @@ export default function OnlineIDEClient() {
           </div>
         )}
 
-        {/* Top Split: Problem Description & Code Editor */}
         <div className="flex-1 flex flex-col lg:flex-row gap-4 min-h-0">
-          {/* Left Pane: Problem Description */}
           <section className="flex-1 min-h-[280px] lg:min-h-0 h-auto lg:h-full overflow-hidden">
             <ProblemDescriptionPanel problem={currentProblem} />
           </section>
 
-          {/* Right Pane: IDE Code Editor */}
           <section className="flex-1 min-h-[360px] lg:min-h-0 flex flex-col h-auto lg:h-full bg-surface rounded-xl shadow-xs border border-surface-variant/70 overflow-hidden relative">
             <IDETopBar
               courseId={course.id}
@@ -247,11 +337,9 @@ export default function OnlineIDEClient() {
           </section>
         </div>
 
-        {/* Bottom Section: Full-Width Charcoal Terminal matching Stitch */}
         <TerminalPanel result={executionResult} isRunning={isRunning} />
       </main>
 
-      {/* Submission Success Dialog */}
       <Modal
         isOpen={showSubmitModal}
         onClose={() => setShowSubmitModal(false)}
@@ -271,19 +359,11 @@ export default function OnlineIDEClient() {
             View the detailed execution log and grade status in your submissions ledger.
           </p>
           <div className="flex items-center gap-3">
-            <Button
-              variant="outline"
-              size="md"
-              onClick={() => setShowSubmitModal(false)}
-            >
+            <Button variant="outline" size="md" onClick={() => setShowSubmitModal(false)}>
               Continue Working
             </Button>
             {newSubmissionId && (
-              <Button
-                variant="primary"
-                size="md"
-                onClick={() => router.push(`/student/submissions/${newSubmissionId}`)}
-              >
+              <Button variant="primary" size="md" onClick={() => router.push(`/student/submissions/${newSubmissionId}`)}>
                 View Submission
               </Button>
             )}

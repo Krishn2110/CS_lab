@@ -1,17 +1,20 @@
-import React from 'react';
-import Link from 'next/link';
-import { Badge } from '../ui/Badge';
+import React from "react";
+import Link from "next/link";
+import { Badge } from "../ui/Badge";
 
-export const AssignmentCard = ({
-  assignment,
-  problems = [],
-  courseId,
-}) => {
+export const AssignmentCard = ({ assignment, problems = [], courseId }) => {
   const statusBadge = {
-    ACTIVE: <Badge variant="warning" showDot>Active</Badge>,
+    ACTIVE: (
+      <Badge variant="warning" showDot>
+        Active
+      </Badge>
+    ),
     UPCOMING: <Badge variant="info">Upcoming</Badge>,
     CLOSED: <Badge variant="neutral">Closed</Badge>,
   };
+
+  // Safe fallback for problem counts
+  const problemCount = assignment.problemIds?.length || problems?.length || 0;
 
   return (
     <div className="glass-card rounded-2xl p-6 flex flex-col gap-4 border border-outline-variant/30 transition-all hover:shadow-md">
@@ -36,17 +39,33 @@ export const AssignmentCard = ({
         <div className="flex items-center gap-4 text-xs shrink-0 flex-wrap">
           {assignment.startDate && (
             <div className="flex items-center gap-1.5 text-text-muted">
-              <span className="material-symbols-outlined text-[16px]">calendar_today</span>
-              <span>Starts: <strong className="text-text-main">{assignment.startDate.includes('T') ? assignment.startDate.replace('T', ' ') : assignment.startDate}</strong></span>
+              <span className="material-symbols-outlined text-[16px]">
+                calendar_today
+              </span>
+              <span>
+                Starts:{" "}
+                <strong className="text-text-main">
+                  {assignment.startDate.includes("T")
+                    ? assignment.startDate.replace("T", " ")
+                    : assignment.startDate}
+                </strong>
+              </span>
             </div>
           )}
           <div className="flex items-center gap-1.5 text-text-muted">
             <span className="material-symbols-outlined text-[16px]">event</span>
-            <span>Due: <strong className="text-text-main">{assignment.dueDate}</strong></span>
+            <span>
+              Due:{" "}
+              <strong className="text-text-main">{assignment.dueDate}</strong>
+            </span>
           </div>
           <div className="flex items-center gap-1.5 text-text-muted">
-            <span className="material-symbols-outlined text-[16px]">assignment</span>
-            <span>{assignment.problemIds.length} Problem{assignment.problemIds.length !== 1 ? 's' : ''}</span>
+            <span className="material-symbols-outlined text-[16px]">
+              assignment
+            </span>
+            <span>
+              {problemCount} Problem{problemCount !== 1 ? "s" : ""}
+            </span>
           </div>
         </div>
       </div>
@@ -54,15 +73,15 @@ export const AssignmentCard = ({
       {/* Multiple Problems Listing */}
       <div className="flex flex-col gap-2.5">
         <span className="text-xs font-semibold text-text-muted uppercase tracking-wider">
-          Included Problems ({assignment.problemIds.length})
+          Included Problems ({problemCount})
         </span>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
           {problems.map((prob) => {
             const difficultyBadge = {
-              EASY: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-              MEDIUM: 'bg-amber-50 text-amber-700 border-amber-200',
-              HARD: 'bg-rose-50 text-rose-700 border-rose-200',
+              EASY: "bg-emerald-50 text-emerald-700 border-emerald-200",
+              MEDIUM: "bg-amber-50 text-amber-700 border-amber-200",
+              HARD: "bg-rose-50 text-rose-700 border-rose-200",
             };
 
             return (
@@ -72,7 +91,7 @@ export const AssignmentCard = ({
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-7 h-7 rounded-lg bg-surface-container-high flex items-center justify-center text-xs font-bold text-primary shrink-0">
-                    {prob.problemNumber}
+                    {prob.problemNumber || "-"}
                   </div>
                   <div className="truncate">
                     <p className="text-xs font-semibold text-text-main truncate group-hover:text-primary transition-colors">
@@ -81,13 +100,15 @@ export const AssignmentCard = ({
                     <div className="flex items-center gap-2 mt-0.5">
                       <span
                         className={`text-[10px] px-1.5 py-0.2 rounded border font-medium ${
-                          difficultyBadge[prob.difficulty]
+                          difficultyBadge[prob.difficulty] || difficultyBadge.MEDIUM
                         }`}
                       >
-                        {prob.difficulty}
+                        {prob.difficulty || 'MEDIUM'}
                       </span>
                       <span className="text-[10px] text-text-muted">
-                        {prob.marks > 0 ? `${prob.marks} marks` : 'Ungraded Practice'}
+                        {prob.marks > 0
+                          ? `${prob.marks} marks`
+                          : "Ungraded Practice"}
                       </span>
                     </div>
                   </div>
@@ -98,7 +119,9 @@ export const AssignmentCard = ({
                   className="px-3 py-1.5 bg-primary text-on-primary hover:bg-primary-container rounded-lg text-xs font-medium shrink-0 flex items-center gap-1 shadow-xs transition-colors"
                 >
                   <span>Solve</span>
-                  <span className="material-symbols-outlined text-[14px]">terminal</span>
+                  <span className="material-symbols-outlined text-[14px]">
+                    terminal
+                  </span>
                 </Link>
               </div>
             );

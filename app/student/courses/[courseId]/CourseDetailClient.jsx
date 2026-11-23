@@ -1,48 +1,78 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { Breadcrumbs } from '@/components/layout/Breadcrumbs';
 import { AssignmentCard } from '@/components/assignments/AssignmentCard';
-import { courseService } from '@/lib/services/courseService';
-import { assignmentService } from '@/lib/services/assignmentService';
 import { LoadingState, ErrorState } from '@/components/ui/States';
-import { Badge } from '@/components/ui/Badge';
 
 export default function CourseDetailClient() {
+  const router = useRouter();
   const params = useParams();
-  const courseId = params?.courseId;
 
+  const [courseId, setCourseId] = useState(null);
   const [course, setCourse] = useState(null);
   const [assignments, setAssignments] = useState([]);
   const [problemsMap, setProblemsMap] = useState({});
   const [isLoading, setIsLoading] = useState(true);
 
+  // Resolve the real course ID from the browser URL when Apache serves the static "shell" page
+  useEffect(() => {
+    const segments = window.location.pathname.replace(/\/+$/, '').split('/');
+    const urlId = segments[segments.length - 1];
+    const paramId = params?.courseId || params?.id;
+
+    const resolvedId = urlId && urlId !== 'shell' ? urlId : paramId;
+
+    if (resolvedId && resolvedId !== 'shell') {
+      setCourseId(resolvedId);
+    } else {
+      setIsLoading(false);
+    }
+  }, [params?.courseId, params?.id]);
+
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
+
   useEffect(() => {
     async function loadCourseDetails() {
-      if (!courseId) return;
+      if (!courseId || courseId === 'shell') return;
       try {
-        const c = await courseService.getCourseById(courseId);
-        if (!c) {
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/student/course-detail.php?course_id=${courseId}`, {
+          headers: getAuthHeaders()
+        });
+
+        if (res.status === 401 || res.status === 403) {
+          router.push('/login');
+          return;
+        }
+
+        const textResponse = await res.text();
+        let result;
+        try {
+          result = JSON.parse(textResponse);
+        } catch (e) {
+          console.error("CRITICAL PHP ERROR:", textResponse);
+          alert("The server encountered an error loading the course details.");
           setIsLoading(false);
           return;
         }
-        setCourse(c);
 
-        const asgs = await assignmentService.getAssignmentsByCourseId(c.id);
-        setAssignments(asgs);
-
-        // Load problems for each assignment
-        const pMap = {};
-        await Promise.all(
-          asgs.map(async (asg) => {
-            const pList = await assignmentService.getProblemsForAssignment(asg.id);
-            pMap[asg.id] = pList;
-          })
-        );
-        setProblemsMap(pMap);
+        if (result.status === 'success') {
+          setCourse(result.data.course);
+          setAssignments(result.data.assignments || []);
+          setProblemsMap(result.data.problemsMap || {});
+        } else {
+          console.error(result.message);
+          setCourse(null);
+        }
       } catch (err) {
         console.error('Failed to load course details', err);
       } finally {
@@ -51,7 +81,7 @@ export default function CourseDetailClient() {
     }
 
     loadCourseDetails();
-  }, [courseId]);
+  }, [courseId, router]);
 
   if (isLoading) {
     return (
@@ -66,7 +96,7 @@ export default function CourseDetailClient() {
       <AppShell title="Course Not Found">
         <ErrorState
           title="Not Found"
-          message={`Unable to find course details for "${courseId}".`}
+          message={`Unable to find course details for "${courseId || ''}". Ensure you are actively enrolled.`}
         />
       </AppShell>
     );
@@ -78,10 +108,15 @@ export default function CourseDetailClient() {
   ];
 
   const pendingCount = course.totalLabs - course.completedLabs;
-  const completedPercent = Math.round((course.completedLabs / course.totalLabs) * 100);
+  const completedPercent = course.totalLabs > 0 
+    ? Math.round((course.completedLabs / course.totalLabs) * 100)
+    : 0;
 
   return (
-    <AppShell title={`${course.code} — ${course.title}`} subtitle={`${course.term} • ${course.instructor}`}>
+    <AppShell 
+      title={`${course.code} — ${course.title}`} 
+      subtitle={`${course.term} • ${course.instructor}`}
+    >
       <div className="flex flex-col gap-6">
         <Breadcrumbs items={breadcrumbs} />
 
@@ -103,19 +138,21 @@ export default function CourseDetailClient() {
           </div>
 
           {/* Quick Metrics */}
-          <div className="flex items-center gap-4 p-4 rounded-xl bg-surface-container-low border border-outline-variant/20 self-stretch md:self-auto justify-around">
+          <div className="flex items-center gap-4 p-4 rounded-xl bg-surface-container-low border border-outline-variant/20 self-stretch md:self-auto justify-around shrink-0">
             <div className="text-center">
               <div className="text-lg font-bold text-primary font-mono">{course.completedLabs}/{course.totalLabs}</div>
               <div className="text-[10px] text-text-muted uppercase tracking-wider">Labs Done</div>
             </div>
             <div className="w-px h-8 bg-outline-variant/30" />
             <div className="text-center">
-              <div className="text-lg font-bold text-emerald-700 font-mono">{course.currentAverageGrade || 90}%</div>
+              <div className="text-lg font-bold text-emerald-700 font-mono">
+                {course.currentAverageGrade !== null ? `${course.currentAverageGrade}%` : 'N/A'}
+              </div>
               <div className="text-[10px] text-text-muted uppercase tracking-wider">Avg Grade</div>
             </div>
             <div className="w-px h-8 bg-outline-variant/30" />
             <div className="text-center">
-              <div className="text-lg font-bold text-amber-600 font-mono">{pendingCount}</div>
+              <div className="text-lg font-bold text-amber-600 font-mono">{pendingCount > 0 ? pendingCount : 0}</div>
               <div className="text-[10px] text-text-muted uppercase tracking-wider">Pending</div>
             </div>
           </div>
@@ -130,8 +167,8 @@ export default function CourseDetailClient() {
           </div>
 
           {assignments.length === 0 ? (
-            <div className="p-8 text-center text-text-muted glass-card rounded-2xl border border-outline-variant/30">
-              No assignments available for this course yet.
+            <div className="p-8 text-center text-text-muted glass-card rounded-2xl border border-outline-variant/30 italic text-sm">
+              No assignments have been published for this course yet.
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -141,6 +178,7 @@ export default function CourseDetailClient() {
                   assignment={asg}
                   problems={problemsMap[asg.id] || []}
                   courseCode={course.code}
+                  courseId={course.id}
                 />
               ))}
             </div>

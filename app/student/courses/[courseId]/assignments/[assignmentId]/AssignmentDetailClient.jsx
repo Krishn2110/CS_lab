@@ -2,36 +2,91 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { Breadcrumbs } from '@/components/layout/Breadcrumbs';
-import { courseService } from '@/lib/services/courseService';
-import { assignmentService } from '@/lib/services/assignmentService';
 import { LoadingState, ErrorState } from '@/components/ui/States';
 import { Badge } from '@/components/ui/Badge';
 
 export default function AssignmentDetailClient() {
+  const router = useRouter();
   const params = useParams();
-  const courseId = params?.courseId;
-  const assignmentId = params?.assignmentId;
 
+  const [courseId, setCourseId] = useState(null);
+  const [assignmentId, setAssignmentId] = useState(null);
   const [course, setCourse] = useState(null);
   const [assignment, setAssignment] = useState(null);
   const [problems, setProblems] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
 
+  // Resolve real courseId and assignmentId from browser URL when Apache serves the static "shell" page
+  useEffect(() => {
+    const segments = window.location.pathname.replace(/\/+$/, '').split('/');
+    const coursesIdx = segments.indexOf('courses');
+    const assignmentsIdx = segments.indexOf('assignments');
+
+    const urlCourseId = coursesIdx !== -1 ? segments[coursesIdx + 1] : null;
+    const urlAssignmentId = assignmentsIdx !== -1 ? segments[assignmentsIdx + 1] : null;
+
+    const resolvedCourseId = urlCourseId && urlCourseId !== 'shell' ? urlCourseId : params?.courseId;
+    const resolvedAssignmentId = urlAssignmentId && urlAssignmentId !== 'shell' ? urlAssignmentId : params?.assignmentId;
+
+    if (
+      resolvedCourseId &&
+      resolvedCourseId !== 'shell' &&
+      resolvedAssignmentId &&
+      resolvedAssignmentId !== 'shell'
+    ) {
+      setCourseId(resolvedCourseId);
+      setAssignmentId(resolvedAssignmentId);
+    } else {
+      setIsLoading(false);
+    }
+  }, [params?.courseId, params?.assignmentId]);
+
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
+
   useEffect(() => {
     async function loadData() {
-      if (!courseId || !assignmentId) return;
+      if (!courseId || !assignmentId || courseId === 'shell' || assignmentId === 'shell') return;
       try {
-        const [c, asg, pList] = await Promise.all([
-          courseService.getCourseById(courseId),
-          assignmentService.getAssignmentById(assignmentId),
-          assignmentService.getProblemsForAssignment(assignmentId),
-        ]);
-        setCourse(c);
-        setAssignment(asg);
-        setProblems(pList || []);
+        const res = await fetch(
+          `${process.env.NEXT_PUBLIC_API_URL}/api/student/assignment-detail.php?course_id=${courseId}&assignment_id=${assignmentId}`,
+          { headers: getAuthHeaders() }
+        );
+
+        if (res.status === 401 || res.status === 403) {
+          router.push('/login');
+          return;
+        }
+
+        const textResponse = await res.text();
+        let result;
+        try {
+          result = JSON.parse(textResponse);
+        } catch (e) {
+          console.error("CRITICAL PHP ERROR:", textResponse);
+          alert("The server encountered an error loading assignment details.");
+          setIsLoading(false);
+          return;
+        }
+
+        if (result.status === 'success') {
+          setCourse(result.data.course);
+          setAssignment(result.data.assignment);
+          setProblems(result.data.problems || []);
+        } else {
+          console.error(result.message);
+          setCourse(null);
+          setAssignment(null);
+        }
       } catch (err) {
         console.error('Failed to load assignment detail', err);
       } finally {
@@ -40,7 +95,7 @@ export default function AssignmentDetailClient() {
     }
 
     loadData();
-  }, [courseId, assignmentId]);
+  }, [courseId, assignmentId, router]);
 
   if (isLoading) {
     return (
@@ -55,14 +110,17 @@ export default function AssignmentDetailClient() {
       <AppShell title="Assignment Not Found">
         <ErrorState
           title="Not Found"
-          message={`Unable to find assignment "${assignmentId || ''}".`}
+          message={`Unable to find assignment details. Ensure the assignment is currently active.`}
         />
       </AppShell>
     );
   }
 
   return (
-    <AppShell title={assignment.title} subtitle={`${course.code} • Due: ${assignment.dueDate}`}>
+    <AppShell 
+      title={assignment.title} 
+      subtitle={`${course.code} • Due: ${assignment.dueDate || 'Self-Paced'}`}
+    >
       <div className="flex flex-col gap-6">
         <Breadcrumbs
           items={[
@@ -83,7 +141,9 @@ export default function AssignmentDetailClient() {
               <Badge variant={assignment.status === 'ACTIVE' ? 'warning' : 'neutral'} showDot>
                 {assignment.status}
               </Badge>
-              <span className="text-xs text-text-muted">Due: {assignment.dueDate}</span>
+              {assignment.dueDate && (
+                <span className="text-xs text-text-muted">Due: {assignment.dueDate}</span>
+              )}
             </div>
             <h2 className="font-display font-bold text-2xl text-text-main">
               {assignment.title}
@@ -97,7 +157,7 @@ export default function AssignmentDetailClient() {
             {problems.length > 0 && (
               <Link
                 href={`/student/courses/${course.id}/assignments/${assignment.id}/ide?problemId=${problems[0].id}`}
-                className="px-5 py-3 bg-primary text-on-primary rounded-xl font-semibold text-sm hover:bg-primary-container shadow-sm flex items-center gap-2 transition-colors cursor-pointer"
+                className="px-5 py-3 bg-primary text-on-primary rounded-xl font-semibold text-sm hover:bg-primary-container shadow-sm flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <span className="material-symbols-outlined text-[18px]">terminal</span>
                 <span>Open IDE ({problems[0].title})</span>
@@ -135,7 +195,7 @@ export default function AssignmentDetailClient() {
                       {problem.problemNumber}
                     </div>
                     <div className="flex flex-col gap-1.5 max-w-2xl">
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2.5 flex-wrap">
                         <h4 className="font-display font-bold text-lg text-text-main">
                           {problem.title}
                         </h4>
@@ -153,11 +213,11 @@ export default function AssignmentDetailClient() {
                       <p className="text-xs text-text-muted line-clamp-2">
                         {problem.description}
                       </p>
-                      <div className="flex items-center gap-3 text-[11px] text-text-muted mt-1 font-mono">
+                      <div className="flex items-center gap-3 text-[11px] text-text-muted mt-1 font-mono flex-wrap">
                         <span>Languages: {problem.allowedLanguages?.join(', ')}</span>
-                        <span>•</span>
+                        <span className="hidden sm:inline">•</span>
                         <span>{problem.sampleTestCases?.length || 0} Sample Tests</span>
-                        <span>•</span>
+                        <span className="hidden sm:inline">•</span>
                         <span>{problem.hiddenTestCaseCount || 0} Evaluation Tests</span>
                       </div>
                     </div>
@@ -166,7 +226,7 @@ export default function AssignmentDetailClient() {
                   <div className="shrink-0 flex items-center gap-3">
                     <Link
                       href={`/student/courses/${course.id}/assignments/${assignment.id}/ide?problemId=${problem.id}`}
-                      className="w-full md:w-auto px-5 py-2.5 bg-primary text-on-primary hover:bg-primary-container rounded-xl text-xs font-semibold flex items-center justify-center gap-2 shadow-xs transition-colors"
+                      className="w-full md:w-auto px-5 py-2.5 bg-primary text-on-primary hover:bg-primary-container rounded-xl text-xs font-semibold flex items-center justify-center gap-2 shadow-xs transition-colors whitespace-nowrap"
                     >
                       <span className="material-symbols-outlined text-[16px]">code</span>
                       <span>Solve Problem</span>

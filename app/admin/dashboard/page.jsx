@@ -2,17 +2,15 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { AdminRoleGuard } from '@/components/admin/layout/AdminRoleGuard';
 import { AdminAppShell } from '@/components/admin/layout/AdminAppShell';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { LoadingState } from '@/components/ui/States';
-import { adminService } from '@/lib/services/adminService';
-import { courseService } from '@/lib/services/courseService';
-import { submissionService } from '@/lib/services/submissionService';
-import { CURRENT_ADMIN } from '@/lib/mock-data/users';
 
 export default function AdminDashboardPage() {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [users, setUsers] = useState([]);
   const [courses, setCourses] = useState([]);
@@ -20,22 +18,48 @@ export default function AdminDashboardPage() {
   const [envConfig, setEnvConfig] = useState(null);
   const [auditLogs, setAuditLogs] = useState([]);
   const [toastMsg, setToastMsg] = useState('');
+  const [adminUser, setAdminUser] = useState({ name: 'Admin', title: 'System Administrator' });
+
+  // Fetch the Bearer token dynamically
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
 
   useEffect(() => {
+    // 1. Get logged-in admin data from local storage
+    const storedUser = localStorage.getItem('user');
+    if (storedUser) {
+      const parsedUser = JSON.parse(storedUser);
+      setAdminUser({ name: parsedUser.name, title: 'System Administrator' });
+    }
+
+    // 2. Fetch Dashboard Data from PHP API
     async function loadData() {
       try {
-        const [uList, cList, sList, env, logs] = await Promise.all([
-          adminService.getAllUsers(),
-          courseService.getAllCourses(),
-          submissionService.getAllSubmissions(),
-          adminService.getEnvironmentConfig(),
-          adminService.getAuditLogs(),
-        ]);
-        setUsers(uList);
-        setCourses(cList);
-        setSubmissions(sList);
-        setEnvConfig(env);
-        setAuditLogs(logs);
+        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/admin/dashboard.php`, {
+          method: 'GET',
+          headers: getAuthHeaders()
+        });
+
+        if (response.status === 401 || response.status === 403) {
+           router.push('/login'); // Redirect if token is expired or not admin
+           return;
+        }
+
+        const result = await response.json();
+        
+        if (result.status === 'success') {
+          setUsers(result.data.users);
+          setCourses(result.data.courses);
+          setSubmissions(result.data.submissions);
+          setEnvConfig(result.data.envConfig);
+          setAuditLogs(result.data.auditLogs);
+        }
       } catch (err) {
         console.error('Failed to load admin dashboard data', err);
       } finally {
@@ -43,24 +67,33 @@ export default function AdminDashboardPage() {
       }
     }
     loadData();
-  }, []);
+  }, [router]);
 
   const handleToggleMaintenance = async () => {
     if (!envConfig) return;
     const newStatus = !envConfig.maintenanceMode;
+    
     try {
-      const updated = await adminService.updateEnvironmentConfig({
-        maintenanceMode: newStatus,
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/admin/dashboard.php`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ maintenanceMode: newStatus })
       });
-      setEnvConfig(updated);
-      setToastMsg(
-        newStatus
-          ? 'Maintenance mode enabled. Student submissions paused.'
-          : 'Maintenance mode disabled. Normal operations resumed.'
-      );
-      setTimeout(() => setToastMsg(''), 3500);
+
+      const result = await response.json();
+
+      if (response.ok && result.status === 'success') {
+        // Update local state with the new config
+        setEnvConfig(prev => ({ ...prev, maintenanceMode: result.data.maintenanceMode }));
+        setToastMsg(
+          result.data.maintenanceMode
+            ? 'Maintenance mode enabled. Student submissions paused.'
+            : 'Maintenance mode disabled. Normal operations resumed.'
+        );
+        setTimeout(() => setToastMsg(''), 3500);
+      }
     } catch (err) {
-      console.error(err);
+      console.error('Failed to toggle maintenance mode', err);
     }
   };
 
@@ -82,7 +115,7 @@ export default function AdminDashboardPage() {
     <AdminRoleGuard>
       <AdminAppShell
         title="System Administration & Operations"
-        subtitle={`Welcome, ${CURRENT_ADMIN.name} • ${CURRENT_ADMIN.title}`}
+        subtitle={`Welcome, ${adminUser.name}\n${adminUser.title}`}
         actions={
           <div className="flex items-center gap-2">
             <Link href="/admin/users">
@@ -348,52 +381,52 @@ export default function AdminDashboardPage() {
               </div>
 
               <div className="space-y-3">
-                {courses.map((course) => (
-                  <Card
-                    key={course.id}
-                    className="p-4 border-outline-variant/30 bg-surface shadow-2xs hover:border-primary/30 transition-all flex flex-col justify-between gap-2.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-2 mb-0.5">
-                          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-primary-container text-on-primary-container">
-                            {course.code}
-                          </span>
-                          <span className="font-semibold text-xs text-text-main">
-                            {course.title}
-                          </span>
+                {courses.length === 0 ? (
+                    <div className="p-8 text-center text-text-muted text-sm border border-dashed border-outline-variant/50 rounded-xl">
+                      No courses found in database.
+                    </div>
+                ) : (
+                  courses.map((course) => (
+                    <Card
+                      key={course.id}
+                      className="p-4 border-outline-variant/30 bg-surface shadow-2xs hover:border-primary/30 transition-all flex flex-col justify-between gap-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 mb-0.5">
+                            <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-primary-container text-on-primary-container">
+                              {course.code}
+                            </span>
+                            <span className="font-semibold text-xs text-text-main">
+                              {course.title}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-text-muted">
+                            Faculty Lead: <strong className="text-text-main">{course.instructor}</strong>
+                          </p>
                         </div>
-                        <p className="text-[11px] text-text-muted">
-                          Faculty Lead: <strong className="text-text-main">{course.instructor}</strong>
-                        </p>
-                      </div>
-                      <span className="text-xs font-mono font-semibold text-primary shrink-0">
-                        {course.enrolledCount} enrolled
-                      </span>
-                    </div>
-
-                    <div className="pt-2 border-t border-outline-variant/20 flex items-center justify-between text-[11px]">
-                      <span className="text-text-muted">
-                        Assigned TAs:{' '}
-                        <span className="text-text-main font-medium">
-                          {course.code === 'CS301'
-                            ? 'Sarah Jenkins, Alex Chen'
-                            : course.code === 'CS405'
-                            ? 'Sarah Jenkins, Priya Patel'
-                            : course.code === 'CS210'
-                            ? 'David Kim'
-                            : 'Assigned on demand'}
+                        <span className="text-xs font-mono font-semibold text-primary shrink-0">
+                          {course.enrolledCount} enrolled
                         </span>
-                      </span>
-                      <Link
-                        href={`/admin/courses`}
-                        className="text-primary hover:underline font-medium"
-                      >
-                        Edit Staff
-                      </Link>
-                    </div>
-                  </Card>
-                ))}
+                      </div>
+
+                      <div className="pt-2 border-t border-outline-variant/20 flex items-center justify-between text-[11px]">
+                        <span className="text-text-muted">
+                          Assigned TAs:{' '}
+                          <span className="text-text-main font-medium">
+                            Assigned on demand
+                          </span>
+                        </span>
+                        <Link
+                          href={`/admin/courses`}
+                          className="text-primary hover:underline font-medium"
+                        >
+                          Edit Staff
+                        </Link>
+                      </div>
+                    </Card>
+                  ))
+                )}
               </div>
             </div>
           </div>
@@ -431,41 +464,49 @@ export default function AdminDashboardPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-outline-variant/20 text-xs">
-                    {auditLogs.slice(0, 5).map((log) => (
-                      <tr
-                        key={log.id}
-                        className="hover:bg-primary/5 transition-colors duration-150"
-                      >
-                        <td className="py-3.5 px-4 font-semibold text-text-main">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`w-2 h-2 rounded-full ${
-                                log.severity === 'SUCCESS'
-                                  ? 'bg-emerald-500'
-                                  : log.severity === 'WARNING'
-                                  ? 'bg-amber-500'
-                                  : 'bg-primary'
-                              }`}
-                            />
-                            <span>{log.action}</span>
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-surface-container-high text-text-main border border-outline-variant/30">
-                            {log.category}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4 text-text-main font-medium">
-                          {log.actor}
-                        </td>
-                        <td className="py-3.5 px-4 text-text-muted font-mono text-[11px]">
-                          {log.timestamp}
-                        </td>
-                        <td className="py-3.5 px-4 text-text-muted max-w-[280px] truncate">
-                          {log.details}
+                    {auditLogs.length === 0 ? (
+                      <tr>
+                        <td colSpan="5" className="py-6 text-center text-text-muted">
+                          No audit logs found.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      auditLogs.map((log) => (
+                        <tr
+                          key={log.id}
+                          className="hover:bg-primary/5 transition-colors duration-150"
+                        >
+                          <td className="py-3.5 px-4 font-semibold text-text-main">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`w-2 h-2 rounded-full ${
+                                  log.severity === 'SUCCESS'
+                                    ? 'bg-emerald-500'
+                                    : log.severity === 'WARNING'
+                                    ? 'bg-amber-500'
+                                    : 'bg-primary'
+                                }`}
+                              />
+                              <span>{log.action}</span>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-surface-container-high text-text-main border border-outline-variant/30">
+                              {log.category}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-text-main font-medium">
+                            {log.actor}
+                          </td>
+                          <td className="py-3.5 px-4 text-text-muted font-mono text-[11px]">
+                            {log.timestamp}
+                          </td>
+                          <td className="py-3.5 px-4 text-text-muted max-w-[280px] truncate">
+                            {log.details}
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>

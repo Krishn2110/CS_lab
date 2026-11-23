@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { ProfessorRoleGuard } from '@/components/professor/layout/ProfessorRoleGuard';
 import { ProfessorAppShell } from '@/components/professor/layout/ProfessorAppShell';
 import { Card } from '@/components/ui/Card';
@@ -9,35 +10,67 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { LoadingState } from '@/components/ui/States';
-import { assignmentService } from '@/lib/services/assignmentService';
-import { courseService } from '@/lib/services/courseService';
 
 export default function ProfessorAssignmentsPage() {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [assignments, setAssignments] = useState([]);
   const [courses, setCourses] = useState([]);
+  
   const [selectedCourse, setSelectedCourse] = useState('ALL');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [search, setSearch] = useState('');
   const [activeTab, setActiveTab] = useState('ALL'); // 'ALL' | 'GRADED' | 'PRACTICE'
 
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
+
   useEffect(() => {
-    async function loadData() {
+    async function fetchAssignmentsData() {
       try {
-        const [aList, cList] = await Promise.all([
-          assignmentService.getAllAssignments(),
-          courseService.getAllCourses(),
-        ]);
-        setAssignments(aList);
-        setCourses(cList);
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/assignments.php`, {
+          method: 'GET',
+          headers: getAuthHeaders()
+        });
+        
+        if (res.status === 401 || res.status === 403) {
+          router.push('/login');
+          return;
+        }
+
+        const textResponse = await res.text();
+        let result;
+        try {
+          result = JSON.parse(textResponse);
+        } catch (e) {
+          console.error("CRITICAL PHP ERROR (Response is not JSON):", textResponse);
+          alert("The server encountered an error loading assignments. Please check the browser console.");
+          setLoading(false);
+          return;
+        }
+
+        if (result.status === 'success') {
+          setAssignments(result.data.assignments || []);
+          setCourses(result.data.courses || []);
+        } else {
+          console.error("API returned an error:", result.message);
+          alert(result.message);
+        }
       } catch (err) {
         console.error('Failed to load assignments', err);
       } finally {
         setLoading(false);
       }
     }
-    loadData();
-  }, []);
+    
+    fetchAssignmentsData();
+  }, [router]);
 
   if (loading) {
     return (
@@ -58,8 +91,9 @@ export default function ProfessorAssignmentsPage() {
     if (activeTab === 'GRADED' && isPracticeItem) return false;
     if (activeTab === 'PRACTICE' && !isPracticeItem) return false;
 
-    if (selectedCourse !== 'ALL' && asg.courseId !== selectedCourse) return false;
+    if (selectedCourse !== 'ALL' && asg.courseId.toString() !== selectedCourse) return false;
     if (selectedStatus !== 'ALL' && asg.status !== selectedStatus) return false;
+    
     if (search) {
       const q = search.toLowerCase();
       return (
@@ -92,7 +126,7 @@ export default function ProfessorAssignmentsPage() {
       >
         <div className="flex flex-col gap-6">
           {/* Section Tabs: Graded vs Practice */}
-          <div className="flex items-center gap-2 p-1.5 bg-surface-container-low rounded-2xl border border-outline-variant/30 w-fit">
+          <div className="flex items-center gap-2 p-1.5 bg-surface-container-low rounded-2xl border border-outline-variant/30 w-fit overflow-x-auto">
             <button
               type="button"
               onClick={() => setActiveTab('ALL')}
@@ -159,7 +193,7 @@ export default function ProfessorAssignmentsPage() {
               >
                 <option value="ALL">All Courses</option>
                 {courses.map((c) => (
-                  <option key={c.id} value={c.id}>
+                  <option key={c.id} value={c.id.toString()}>
                     {c.code}: {c.title}
                   </option>
                 ))}
@@ -174,8 +208,9 @@ export default function ProfessorAssignmentsPage() {
               >
                 <option value="ALL">All Statuses</option>
                 <option value="ACTIVE">Active</option>
-                <option value="CLOSED">Closed</option>
                 <option value="SCHEDULED">Scheduled</option>
+                <option value="DRAFT">Draft</option>
+                <option value="CLOSED">Closed</option>
               </select>
 
               <div className="text-xs text-text-muted font-medium ml-auto md:ml-2">
@@ -193,7 +228,7 @@ export default function ProfessorAssignmentsPage() {
               <h3 className="font-semibold text-text-main text-sm">No items found</h3>
               <p className="text-xs text-text-muted max-w-sm mt-1">
                 {activeTab === 'PRACTICE'
-                  ? 'There are currently no practice problems authoring in this view.'
+                  ? 'There are currently no practice problems authored in this view.'
                   : 'No assignments match the selected filters.'}
               </p>
               {activeTab === 'PRACTICE' && (
@@ -224,7 +259,7 @@ export default function ProfessorAssignmentsPage() {
                     <div className="flex-1">
                       <div className="flex items-center gap-2 mb-1.5 flex-wrap">
                         <span className="px-2.5 py-0.5 rounded-md bg-primary-container text-on-primary-container font-mono font-bold text-xs">
-                          {course?.code || 'CS301'}
+                          {course?.code || `Course #${asg.courseId}`}
                         </span>
 
                         {isPracticeItem ? (
@@ -279,6 +314,11 @@ export default function ProfessorAssignmentsPage() {
                     </div>
 
                     <div className="flex items-center gap-2 pt-3 md:pt-0 border-t md:border-t-0 border-outline-variant/30 shrink-0">
+                      <Link href={`/professor/assignments/new?editId=${asg.id}`}>
+                        <Button size="sm" variant="outline" icon="edit">
+                          Edit
+                        </Button>
+                      </Link>
                       {!isPracticeItem && (
                         <Link href={`/professor/grading?assignmentId=${asg.id}`}>
                           <Button size="sm" variant="secondary" icon="fact_check">
@@ -286,15 +326,6 @@ export default function ProfessorAssignmentsPage() {
                           </Button>
                         </Link>
                       )}
-                      <Link
-                        href={`/student/courses/${asg.courseId}/assignments/${asg.id}/ide?problemId=${
-                          asg.problemIds?.[0] || 'prob-two-sum'
-                        }`}
-                      >
-                        <Button size="sm" variant="outline" icon="terminal">
-                          Preview in IDE
-                        </Button>
-                      </Link>
                     </div>
                   </Card>
                 );

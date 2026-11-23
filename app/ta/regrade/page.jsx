@@ -2,35 +2,70 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { TARoleGuard } from '@/components/ta/layout/TARoleGuard';
 import { TAAppShell } from '@/components/ta/layout/TAAppShell';
 import { Card } from '@/components/ui/Card';
+import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
+import { Input } from '@/components/ui/Input'; // <--- Add this line here
+import { Modal } from '@/components/ui/Modal';
 import { LoadingState } from '@/components/ui/States';
-import { regradeService } from '@/lib/services/regradeService';
-import { CURRENT_TA } from '@/lib/mock-data/users';
 
 export default function TARegradePage() {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [regrades, setRegrades] = useState([]);
+  const [assignedCourses, setAssignedCourses] = useState([]);
   const [selectedCourse, setSelectedCourse] = useState('ALL');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [search, setSearch] = useState('');
+  
+  // Modal resolution state
   const [reviewingRegrade, setReviewingRegrade] = useState(null);
   const [taRecommendation, setTaRecommendation] = useState('KEEP_GRADE');
   const [taNotes, setTaNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
 
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
+
   useEffect(() => {
     async function loadData() {
       try {
-        const all = await regradeService.getAllRegradeRequests();
-        const relevant = all.filter((r) =>
-          CURRENT_TA.assignedCourses.includes(r.courseCode)
-        );
-        setRegrades(relevant);
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/ta/regrades.php`, {
+          headers: getAuthHeaders()
+        });
+
+        if (res.status === 401 || res.status === 403) {
+          router.push('/login');
+          return;
+        }
+
+        const textResponse = await res.text();
+        let result;
+        try {
+          result = JSON.parse(textResponse);
+        } catch (e) {
+          console.error("CRITICAL PHP ERROR:", textResponse);
+          alert("The server encountered an error loading TA appeals.");
+          setLoading(false);
+          return;
+        }
+
+        if (result.status === 'success') {
+          setRegrades(result.data.regrades || []);
+          setAssignedCourses(result.data.assignedCourses || []);
+        } else {
+          console.error(result.message);
+        }
       } catch (err) {
         console.error('Failed to load TA regrades', err);
       } finally {
@@ -38,7 +73,7 @@ export default function TARegradePage() {
       }
     }
     loadData();
-  }, []);
+  }, [router]);
 
   const handleOpenReviewModal = (r) => {
     setReviewingRegrade(r);
@@ -50,18 +85,31 @@ export default function TARegradePage() {
     if (!reviewingRegrade) return;
     setSubmitting(true);
     try {
-      const updated = await regradeService.addTAReviewNote(reviewingRegrade.id, {
-        recommendation: taRecommendation,
-        taNotes,
-        taName: `${CURRENT_TA.name} (TA)`,
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/ta/regrades.php`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          id: reviewingRegrade.id,
+          recommendation: taRecommendation,
+          taNotes: taNotes
+        })
       });
+      
+      const textResponse = await res.text();
+      const result = JSON.parse(textResponse);
 
-      setRegrades((prev) =>
-        prev.map((r) => (r.id === updated.id ? updated : r))
-      );
-      setToastMsg('TA review & recommendation sent to Professor Vance!');
-      setReviewingRegrade(null);
-      setTimeout(() => setToastMsg(''), 3500);
+      if (result.status === 'success') {
+        const updated = result.data;
+        // Merge the updated status/notes back into our local list
+        setRegrades((prev) =>
+          prev.map((r) => (r.id === updated.id ? { ...r, ...updated } : r))
+        );
+        setToastMsg('TA review & recommendation sent to the Professor!');
+        setReviewingRegrade(null);
+        setTimeout(() => setToastMsg(''), 3500);
+      } else {
+        alert(result.message);
+      }
     } catch (err) {
       console.error('Failed to submit TA regrade review', err);
     } finally {
@@ -111,7 +159,7 @@ export default function TARegradePage() {
     <TARoleGuard>
       <TAAppShell
         title="Student Regrade Appeals"
-        subtitle="Review appeals submitted by students for CS301 and CS405 laboratory assignments."
+        subtitle="Review appeals submitted by students for your assigned laboratory sections."
       >
         <div className="flex flex-col gap-6 w-full">
           {/* Toast Notification */}
@@ -173,7 +221,7 @@ export default function TARegradePage() {
                 className="px-3 py-2 text-xs font-medium rounded-xl bg-surface-container-low border border-outline-variant/40 text-text-main outline-none focus:ring-2 focus:ring-primary/20"
               >
                 <option value="ALL">All Assigned Courses</option>
-                {CURRENT_TA.assignedCourses.map((code) => (
+                {assignedCourses.map((code) => (
                   <option key={code} value={code}>
                     {code}
                   </option>
@@ -199,251 +247,239 @@ export default function TARegradePage() {
           </div>
 
           {/* Regrade Appeals List */}
-          {filtered.length === 0 ? (
-            <Card className="p-12 text-center text-text-muted border-outline-variant/30">
-              <div className="flex flex-col items-center justify-center gap-2">
-                <span className="material-symbols-outlined text-4xl text-text-muted/60">
-                  sentiment_satisfied
-                </span>
-                <p className="font-semibold text-text-main text-sm">
-                  No regrade appeals found matching your current filter.
-                </p>
-                <p className="text-xs text-text-muted">
-                  Student appeals for your assigned courses will appear here.
-                </p>
-              </div>
-            </Card>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {filtered.map((r) => {
-                const isOpen = r.status === 'OPEN' || r.status === 'IN_REVIEW';
-                const hasTaReview = Boolean(r.taRecommendation || r.taNotes);
+          <div className="flex flex-col gap-4">
+            {filtered.length === 0 ? (
+              <Card className="p-12 text-center text-text-muted border-outline-variant/30">
+                <div className="flex flex-col items-center justify-center gap-2">
+                  <span className="material-symbols-outlined text-4xl text-text-muted/60">
+                    sentiment_satisfied
+                  </span>
+                  <p className="font-semibold text-text-main text-sm">
+                    No regrade appeals found matching your current filter.
+                  </p>
+                  <p className="text-xs text-text-muted">
+                    Student appeals for your assigned courses will appear here.
+                  </p>
+                </div>
+              </Card>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {filtered.map((r) => {
+                  const isOpen = r.status === 'OPEN' || r.status === 'IN_REVIEW';
+                  const hasTaReview = Boolean(r.taRecommendation || r.taNotes);
 
-                return (
-                  <Card
-                    key={r.id}
-                    className={`p-5 flex flex-col justify-between border transition-all ${
-                      isOpen ? 'border-sky-300 bg-surface' : 'border-outline-variant/30 bg-surface'
-                    }`}
-                  >
-                    <div className="flex flex-col gap-3">
-                      {/* Top Header */}
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
-                            {r.courseCode}
-                          </span>
-                          <span className="text-xs text-text-muted font-medium">
-                            {r.createdAt}
-                          </span>
+                  return (
+                    <Card
+                      key={r.id}
+                      className={`p-5 flex flex-col justify-between border transition-all ${
+                        isOpen ? 'border-sky-300 bg-surface' : 'border-outline-variant/30 bg-surface'
+                      }`}
+                    >
+                      <div className="flex flex-col gap-3">
+                        {/* Top Header */}
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
+                              {r.courseCode}
+                            </span>
+                            <span className="text-xs text-text-muted font-medium">
+                              {r.createdAt}
+                            </span>
+                          </div>
+
+                          {r.status === 'OPEN' ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-300">
+                              <span className="w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse" />
+                              <span>Open Appeal</span>
+                            </span>
+                          ) : r.status === 'IN_REVIEW' ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300">
+                              <span>TA In Review</span>
+                            </span>
+                          ) : r.status === 'RESOLVED' ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-300">
+                              <span className="material-symbols-outlined text-[12px]">check_circle</span>
+                              <span>Resolved</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-700 border border-gray-300">
+                              <span>Rejected</span>
+                            </span>
+                          )}
                         </div>
 
-                        {r.status === 'OPEN' ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-300">
-                            <span className="w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse" />
-                            <span>Open Appeal</span>
+                        {/* Problem & Current Score */}
+                        <div>
+                          <h4 className="font-bold text-sm text-text-main line-clamp-1">
+                            {r.subject}
+                          </h4>
+                          <p className="text-xs text-text-muted mt-0.5">{r.assignmentTitle}</p>
+                        </div>
+
+                        {/* Student info */}
+                        <div className="flex items-center justify-between p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20 text-xs">
+                          <div className="flex items-center gap-2">
+                            <div className="w-6 h-6 rounded-full bg-primary-container text-on-primary-container font-bold text-[11px] flex items-center justify-center shrink-0">
+                              {(r.studentName || 'S')[0].toUpperCase()}
+                            </div>
+                            <div>
+                              <span className="font-semibold text-text-main block">{r.studentName}</span>
+                              <span className="text-[10px] text-text-muted">{r.studentEmail}</span>
+                            </div>
+                          </div>
+
+                          <div className="text-right">
+                            <span className="text-[10px] text-text-muted block">Current Mark</span>
+                            <span className="font-mono font-bold text-text-main text-xs">
+                              {r.currentMarks}/{r.maxMarks || 100}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Student's Reason */}
+                        <div className="p-3 rounded-xl bg-surface-container-lowest border border-outline-variant/20 text-xs space-y-1">
+                          <span className="font-semibold text-text-main block text-[11px]">
+                            Student Rationale & Explanation:
                           </span>
-                        ) : r.status === 'IN_REVIEW' ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300">
-                            <span>TA In Review</span>
-                          </span>
-                        ) : r.status === 'RESOLVED' ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-300">
-                            <span className="material-symbols-outlined text-[12px]">check_circle</span>
-                            <span>Resolved</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-700 border border-gray-300">
-                            <span>Rejected</span>
-                          </span>
+                          <p className="text-text-muted leading-relaxed line-clamp-3 italic">
+                            "{r.comment || 'Student requested re-evaluation of submission.'}"
+                          </p>
+                        </div>
+
+                        {/* TA Recommendation Preview (if already reviewed) */}
+                        {hasTaReview && (
+                          <div className="p-3 rounded-xl bg-secondary-container/20 border border-secondary/30 text-xs space-y-1">
+                            <div className="flex items-center justify-between text-secondary font-bold text-[11px]">
+                              <span>TA Assessment Recorded</span>
+                              <span className="font-mono text-[10px]">
+                                {r.taRecommendation === 'RECOMMEND_POINTS_INCREASE'
+                                  ? 'Recommend Increase'
+                                  : r.taRecommendation === 'RECOMMEND_POINTS_DECREASE'
+                                  ? 'Recommend Decrease'
+                                  : 'Keep Grade'}
+                              </span>
+                            </div>
+                            {r.taNotes && (
+                              <p className="text-text-main italic text-[11px]">
+                                "{r.taNotes}"
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Professor resolution preview if finalized */}
+                        {r.response && (
+                          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-xs space-y-1 mt-1">
+                            <span className="font-bold text-emerald-900 block text-[11px]">
+                              Faculty Resolution ({r.resolvedBy || 'Prof.'}):
+                            </span>
+                            <p className="text-emerald-800 text-[11px] italic">
+                              "{r.response}"
+                            </p>
+                          </div>
                         )}
                       </div>
 
-                      {/* Problem & Current Score */}
-                      <div>
-                        <h4 className="font-bold text-sm text-text-main">
-                          {r.problemTitle}
-                        </h4>
-                        <p className="text-xs text-text-muted">{r.assignmentTitle}</p>
-                      </div>
+                      {/* Actions */}
+                      <div className="mt-4 pt-3 border-t border-outline-variant/20 flex items-center justify-between gap-2">
+                        {r.submissionId && (
+                          <Link href={`/ta/grading/${r.submissionId}`}>
+                            <Button size="sm" variant="ghost" icon="code">
+                              View Code
+                            </Button>
+                          </Link>
+                        )}
 
-                      {/* Student info */}
-                      <div className="flex items-center justify-between p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20 text-xs">
-                        <div className="flex items-center gap-2">
-                          <div className="w-6 h-6 rounded-full bg-primary-container text-on-primary-container font-bold text-[11px] flex items-center justify-center shrink-0">
-                            {(r.studentName || 'S')[0]}
-                          </div>
-                          <div>
-                            <span className="font-semibold text-text-main block">{r.studentName}</span>
-                            <span className="text-[10px] text-text-muted">{r.studentEmail}</span>
-                          </div>
-                        </div>
-
-                        <div className="text-right">
-                          <span className="text-[10px] text-text-muted block">Current Mark</span>
-                          <span className="font-mono font-bold text-text-main text-xs">
-                            {r.currentMarks}/{r.maxMarks || 100}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Student's Reason */}
-                      <div className="p-3 rounded-xl bg-surface-container-lowest border border-outline-variant/20 text-xs space-y-1">
-                        <span className="font-semibold text-text-main block text-[11px]">
-                          Subject: {r.subject || 'Regrade Request'}
-                        </span>
-                        <p className="text-text-muted leading-relaxed line-clamp-3 italic">
-                          "{r.comment || 'Student requested re-evaluation of submission.'}"
-                        </p>
-                      </div>
-
-                      {/* TA Recommendation Preview (if already reviewed) */}
-                      {hasTaReview && (
-                        <div className="p-3 rounded-xl bg-secondary-container/20 border border-secondary/30 text-xs space-y-1">
-                          <div className="flex items-center justify-between text-secondary font-bold text-[11px]">
-                            <span>TA Assessment Recorded</span>
-                            <span className="font-mono text-[10px]">
-                              {r.taRecommendation === 'RECOMMEND_POINTS_INCREASE'
-                                ? 'Recommend Increase'
-                                : r.taRecommendation === 'RECOMMEND_POINTS_DECREASE'
-                                ? 'Recommend Decrease'
-                                : 'Keep Grade'}
-                            </span>
-                          </div>
-                          {r.taNotes && (
-                            <p className="text-text-main italic text-[11px]">
-                              "{r.taNotes}"
-                            </p>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Professor resolution preview if finalized */}
-                      {r.response && (
-                        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-xs space-y-1">
-                          <span className="font-bold text-emerald-900 block text-[11px]">
-                            Faculty Resolution ({r.resolvedBy || 'Prof. Vance'}):
-                          </span>
-                          <p className="text-emerald-800 text-[11px] italic">
-                            "{r.response}"
-                          </p>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Actions */}
-                    <div className="mt-4 pt-3 border-t border-outline-variant/20 flex items-center justify-between gap-2">
-                      {r.submissionId && (
-                        <Link href={`/ta/grading/${r.submissionId}`}>
-                          <Button size="sm" variant="ghost" icon="code">
-                            View Code
+                        {isOpen && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            icon="rate_review"
+                            onClick={() => handleOpenReviewModal(r)}
+                          >
+                            {hasTaReview ? 'Edit Recommendation' : 'Add TA Review'}
                           </Button>
-                        </Link>
-                      )}
+                        )}
+                      </div>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
 
-                      {isOpen && (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          icon="rate_review"
-                          onClick={() => handleOpenReviewModal(r)}
-                        >
-                          {hasTaReview ? 'Edit TA Recommendation' : 'Add TA Review'}
-                        </Button>
-                      )}
-                    </div>
-                  </Card>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Modal / Dialog for TA Review */}
-          {reviewingRegrade && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
-              <div className="bg-surface rounded-2xl border border-outline-variant/40 shadow-2xl w-full max-w-lg p-5 sm:p-6 space-y-4">
-                <div className="flex items-center justify-between pb-3 border-b border-outline-variant/20">
-                  <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined text-secondary text-xl">
-                      rate_review
-                    </span>
-                    <h3 className="font-bold text-base text-text-main font-display">
-                      TA Regrade Recommendation
-                    </h3>
-                  </div>
-                  <button
-                    onClick={() => setReviewingRegrade(null)}
-                    className="p-1 rounded-lg text-text-muted hover:text-text-main hover:bg-surface-container"
-                  >
-                    <span className="material-symbols-outlined text-lg">close</span>
-                  </button>
+        {/* Modal / Dialog for TA Review */}
+        {reviewingRegrade && (
+          <Modal
+            isOpen={Boolean(reviewingRegrade)}
+            onClose={() => setReviewingRegrade(null)}
+            title="Adjudicate Regrade Appeal"
+          >
+            <div className="flex flex-col gap-4 text-xs">
+              <div className="p-3 bg-surface-container-low rounded-xl border border-outline-variant/30">
+                <div className="font-semibold text-text-main">{reviewingRegrade.subject}</div>
+                <div className="text-text-muted mt-0.5">
+                  <span className="font-semibold text-text-main">{reviewingRegrade.studentName}</span> •{' '}
+                  <span className="font-medium text-text-main">{reviewingRegrade.assignmentTitle}</span>
                 </div>
-
-                <div className="text-xs space-y-1.5 p-3 rounded-xl bg-surface-container-low border border-outline-variant/20">
-                  <div className="flex justify-between">
-                    <span className="font-bold text-text-main">{reviewingRegrade.studentName}</span>
-                    <span className="font-mono text-primary font-bold">
-                      Current: {reviewingRegrade.currentMarks}/{reviewingRegrade.maxMarks || 100}
-                    </span>
-                  </div>
-                  <p className="text-text-muted italic">
-                    "{reviewingRegrade.comment}"
-                  </p>
-                </div>
-
-                {/* TA Recommendation Selection */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-text-main block">
-                    Your Recommendation for Prof. Vance:
-                  </label>
-                  <select
-                    value={taRecommendation}
-                    onChange={(e) => setTaRecommendation(e.target.value)}
-                    className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs font-medium text-text-main outline-none focus:ring-2 focus:ring-primary/20"
-                  >
-                    <option value="KEEP_GRADE">Confirm Original Grade (No change)</option>
-                    <option value="RECOMMEND_POINTS_INCREASE">Recommend Score Increase (Partial/Full Credit)</option>
-                    <option value="RECOMMEND_POINTS_DECREASE">Recommend Score Decrease (Penalty Missed)</option>
-                  </select>
-                </div>
-
-                {/* TA Review Notes Textarea */}
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-text-main block">
-                    TA Technical Notes &amp; Rationale:
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={taNotes}
-                    onChange={(e) => setTaNotes(e.target.value)}
-                    placeholder="Explain your finding on the student's solution, test cases, or rubric..."
-                    className="w-full p-3 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs text-text-main placeholder:text-text-muted/40 outline-none focus:ring-2 focus:ring-primary/20 resize-none"
-                  />
-                </div>
-
-                {/* Modal Actions */}
-                <div className="pt-3 border-t border-outline-variant/20 flex items-center justify-end gap-2">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setReviewingRegrade(null)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    icon="send"
-                    disabled={submitting}
-                    onClick={handleSaveTAReview}
-                  >
-                    {submitting ? 'Submitting...' : 'Send Review to Professor'}
-                  </Button>
+                <div className="mt-2 text-text-muted italic bg-surface p-2 rounded border border-outline-variant/20">
+                  &quot;{reviewingRegrade.comment}&quot;
                 </div>
               </div>
+
+              {/* TA Recommendation Selection */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-text-main block">
+                  Your Recommendation for the Professor:
+                </label>
+                <select
+                  value={taRecommendation}
+                  onChange={(e) => setTaRecommendation(e.target.value)}
+                  className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs font-medium text-text-main outline-none focus:ring-2 focus:ring-primary/20"
+                >
+                  <option value="KEEP_GRADE">Confirm Original Grade (No change)</option>
+                  <option value="RECOMMEND_POINTS_INCREASE">Recommend Score Increase (Partial/Full Credit)</option>
+                  <option value="RECOMMEND_POINTS_DECREASE">Recommend Score Decrease (Penalty Missed)</option>
+                </select>
+              </div>
+
+              {/* TA Review Notes Textarea */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-text-main block">
+                  TA Technical Notes &amp; Rationale:
+                </label>
+                <textarea
+                  rows={4}
+                  value={taNotes}
+                  onChange={(e) => setTaNotes(e.target.value)}
+                  placeholder="Explain your finding on the student's solution, test cases, or rubric..."
+                  className="w-full p-3 bg-surface-container-low border border-outline-variant/40 rounded-xl text-xs text-text-main placeholder:text-text-muted/40 outline-none focus:ring-2 focus:ring-primary/20 resize-none"
+                />
+              </div>
+
+              {/* Modal Actions */}
+              <div className="pt-3 border-t border-outline-variant/20 flex items-center justify-end gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setReviewingRegrade(null)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  icon="send"
+                  disabled={submitting}
+                  onClick={handleSaveTAReview}
+                >
+                  {submitting ? 'Submitting...' : 'Send Review to Professor'}
+                </Button>
+              </div>
             </div>
-          )}
-        </div>
+          </Modal>
+        )}
       </TAAppShell>
     </TARoleGuard>
   );

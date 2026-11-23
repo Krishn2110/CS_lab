@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { TARoleGuard } from '@/components/ta/layout/TARoleGuard';
@@ -8,18 +8,14 @@ import { TAAppShell } from '@/components/ta/layout/TAAppShell';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { LoadingState } from '@/components/ui/States';
-import { submissionService } from '@/lib/services/submissionService';
-import { assignmentService } from '@/lib/services/assignmentService';
-import { CURRENT_TA } from '@/lib/mock-data/users';
 
 export default function TAGradingClient() {
   const params = useParams();
-  const submissionId = params?.submissionId;
   const router = useRouter();
 
+  const [submissionId, setSubmissionId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [submission, setSubmission] = useState(null);
-  const [problem, setProblem] = useState(null);
   const [leftTab, setLeftTab] = useState('code'); // 'code' | 'problem' | 'telemetry'
   const [marks, setMarks] = useState(0);
   const [remarks, setRemarks] = useState('');
@@ -30,36 +26,67 @@ export default function TAGradingClient() {
   // Dual Grading Mode: Automatic vs Manual
   const [gradingMode, setGradingMode] = useState('MANUAL'); // 'AUTOMATIC' | 'MANUAL'
 
+  // Resolve the real submission ID from the browser URL when Apache serves the static "shell" page
   useEffect(() => {
-    async function loadData() {
-      if (!submissionId) return;
-      try {
-        const sub = await submissionService.getSubmissionById(submissionId);
-        if (sub) {
-          setSubmission(sub);
-          const initialMarks =
-            sub.marksAwarded !== null && sub.marksAwarded !== undefined
-              ? sub.marksAwarded
-              : Math.round(((sub.passedTests || 0) / (sub.totalTests || 1)) * (sub.maxMarks || 100));
-          setMarks(initialMarks);
-          setRemarks(sub.reviewerRemarks || '');
-          if (sub.gradingMethod) {
-            setGradingMode(sub.gradingMethod);
-          }
+    const segments = window.location.pathname.replace(/\/+$/, '').split('/');
+    const urlId = segments[segments.length - 1];
+    const paramId = params?.submissionId || params?.id;
 
-          if (sub.problemId) {
-            const prob = await assignmentService.getProblemById(sub.problemId);
-            setProblem(prob);
-          }
-        }
-      } catch (err) {
-        console.error('Failed to load submission workbench', err);
-      } finally {
-        setLoading(false);
-      }
+    const resolvedId = urlId && urlId !== 'shell' ? urlId : paramId;
+
+    if (resolvedId && resolvedId !== 'shell') {
+      setSubmissionId(resolvedId);
+    } else {
+      setLoading(false);
     }
-    loadData();
-  }, [submissionId]);
+  }, [params?.submissionId, params?.id]);
+
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
+
+  const fetchSubmissionData = useCallback(async () => {
+    if (!submissionId || submissionId === 'shell') return;
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/ta/submission-detail.php?id=${submissionId}`, {
+        headers: getAuthHeaders()
+      });
+
+      if (res.status === 401 || res.status === 403) {
+        router.push('/login');
+        return;
+      }
+
+      const textData = await res.text();
+      const result = JSON.parse(textData);
+
+      if (result.status === 'success') {
+        const sub = result.data;
+        setSubmission(sub);
+        const initialMarks = sub.marksAwarded !== null && sub.marksAwarded !== undefined
+          ? sub.marksAwarded
+          : Math.round(((sub.passedTests || 0) / (sub.totalTests || 1)) * (sub.maxMarks || 100));
+        setMarks(initialMarks);
+        setRemarks(sub.reviewerRemarks || '');
+        if (sub.gradingMethod) {
+          setGradingMode(sub.gradingMethod);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load submission workbench', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [submissionId, router]);
+
+  useEffect(() => {
+    fetchSubmissionData();
+  }, [fetchSubmissionData]);
 
   const handleCopyCode = () => {
     if (submission?.code) {
@@ -73,13 +100,19 @@ export default function TAGradingClient() {
     if (!submission) return;
     setSaving(true);
     try {
-      const updated = await submissionService.autoGradeSubmission(submission.id, false);
-      setSubmission(updated);
-      setMarks(updated.marksAwarded);
-      setRemarks(updated.reviewerRemarks || '');
-      setGradingMode('AUTOMATIC');
-      setNotification(`Evaluated test cases: ${updated.marksAwarded}/${updated.maxMarks || 100} points awarded.`);
-      setTimeout(() => setNotification(''), 3500);
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/ta/submission-detail.php?action=auto_grade&id=${submission.id}`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ submit_for_approval: false })
+      });
+      const data = await res.json();
+      
+      if (data.status === 'success') {
+        await fetchSubmissionData();
+        setGradingMode('AUTOMATIC');
+        setNotification(`Evaluated test cases. Score updated.`);
+        setTimeout(() => setNotification(''), 3500);
+      }
     } catch (err) {
       console.error('Failed to run auto-grader', err);
     } finally {
@@ -90,17 +123,26 @@ export default function TAGradingClient() {
   const handleSubmitForApproval = async () => {
     setSaving(true);
     try {
-      const updated = await submissionService.submitTAGrade(
-        submission.id,
-        Number(marks),
+      let actionEndpoint = gradingMode === 'AUTOMATIC' ? 'auto_grade' : 'manual_grade';
+      
+      const payload = {
+        marksAwarded: Number(marks),
         remarks,
-        `${CURRENT_TA.name} (TA)`
-      );
-      // Update grading method
-      await submissionService.updateSubmission(submission.id, { gradingMethod: gradingMode });
-      setSubmission({ ...updated, gradingMethod: gradingMode });
-      setNotification('Grade submitted for Professor approval! Status updated to Pending Sign-off.');
-      setTimeout(() => setNotification(''), 4000);
+        submit_for_approval: true // TAs cannot release directly, they submit for approval
+      };
+
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/ta/submission-detail.php?action=${actionEndpoint}&id=${submission.id}`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      
+      if (data.status === 'success') {
+        await fetchSubmissionData();
+        setNotification('Grade submitted for Professor approval! Status updated to Pending Sign-off.');
+        setTimeout(() => setNotification(''), 4000);
+      }
     } catch (err) {
       console.error('Failed to submit TA grade', err);
     } finally {
@@ -111,15 +153,26 @@ export default function TAGradingClient() {
   const handleSaveDraft = async () => {
     setSaving(true);
     try {
-      const updated = await submissionService.updateSubmission(submission.id, {
+      let actionEndpoint = gradingMode === 'AUTOMATIC' ? 'auto_grade' : 'manual_grade';
+      
+      const payload = {
         marksAwarded: Number(marks),
-        reviewerRemarks: remarks,
-        gradedBy: `${CURRENT_TA.name} (TA)`,
-        gradingMethod: gradingMode,
+        remarks,
+        submit_for_approval: false // Keep as pending/draft
+      };
+
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/ta/submission-detail.php?action=${actionEndpoint}&id=${submission.id}`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload)
       });
-      setSubmission(updated);
-      setNotification('Draft review saved successfully.');
-      setTimeout(() => setNotification(''), 3000);
+      const data = await res.json();
+
+      if (data.status === 'success') {
+        await fetchSubmissionData();
+        setNotification('Draft review saved successfully.');
+        setTimeout(() => setNotification(''), 3000);
+      }
     } catch (err) {
       console.error('Failed to save draft', err);
     } finally {
@@ -211,7 +264,7 @@ export default function TAGradingClient() {
                 <div className="flex-1">
                   <div className="flex items-center justify-between">
                     <h3 className="font-bold text-amber-900 text-xs sm:text-sm">
-                      Professor Vance Requested TA Recheck
+                      Professor Requested TA Recheck
                     </h3>
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-200 text-amber-900">
                       Action Required
@@ -308,7 +361,7 @@ export default function TAGradingClient() {
                     </button>
                   </div>
 
-                  {/* Code Block with line numbering */}
+                  {/* Monospace Code Body */}
                   <div className="p-4 bg-[#1e1e1e] text-[#d4d4d4] font-mono text-xs overflow-x-auto max-h-[560px] leading-relaxed">
                     <table className="w-full border-collapse">
                       <tbody>
@@ -339,42 +392,32 @@ export default function TAGradingClient() {
                       <span className="text-xs text-text-muted">Max Points: {maxMarks}</span>
                     </div>
                     <h3 className="font-bold text-lg text-text-main font-display">
-                      {problem?.title || submission.problemTitle}
+                      {submission.problemTitle}
                     </h3>
                   </div>
 
                   <div className="text-xs text-text-main leading-relaxed space-y-2 whitespace-pre-line">
-                    {problem?.description ||
-                      'Implement an optimal algorithm satisfying the complexity bounds described in the lab specification.'}
+                    Implement an optimal algorithm satisfying the complexity bounds described in the lab specification.
                   </div>
 
-                  {problem?.constraints && problem.constraints.length > 0 && (
-                    <div className="p-3 rounded-xl bg-surface-container-low border border-outline-variant/20">
-                      <h4 className="font-bold text-xs text-text-main mb-1.5 flex items-center gap-1">
-                        <span className="material-symbols-outlined text-[15px] text-primary">rule</span>
-                        <span>Constraints:</span>
-                      </h4>
-                      <ul className="list-disc list-inside text-xs text-text-muted space-y-0.5 font-mono">
-                        {problem.constraints.map((c, i) => (
-                          <li key={i}>{c}</li>
-                        ))}
-                      </ul>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="p-3 bg-surface-container-low rounded-xl border border-outline-variant/30">
+                      <span className="font-semibold text-text-muted uppercase tracking-wider text-[10px] block mb-1">
+                        Input Format
+                      </span>
+                      <p className="text-text-main font-mono text-[11px]">
+                        Standard input format.
+                      </p>
                     </div>
-                  )}
-
-                  {problem?.inputFormat && (
-                    <div className="text-xs">
-                      <span className="font-bold text-text-main">Input Format: </span>
-                      <span className="text-text-muted font-mono">{problem.inputFormat}</span>
+                    <div className="p-3 bg-surface-container-low rounded-xl border border-outline-variant/30">
+                      <span className="font-semibold text-text-muted uppercase tracking-wider text-[10px] block mb-1">
+                        Output Format
+                      </span>
+                      <p className="text-text-main font-mono text-[11px]">
+                        Formatted output result.
+                      </p>
                     </div>
-                  )}
-
-                  {problem?.outputFormat && (
-                    <div className="text-xs">
-                      <span className="font-bold text-text-main">Output Format: </span>
-                      <span className="text-text-muted font-mono">{problem.outputFormat}</span>
-                    </div>
-                  )}
+                  </div>
                 </Card>
               )}
 
@@ -419,57 +462,6 @@ export default function TAGradingClient() {
                       </span>
                     </div>
                   </div>
-
-                  {/* Failed Test Details if any */}
-                  {submission.failedTestCases && submission.failedTestCases.length > 0 ? (
-                    <div className="space-y-3">
-                      <h4 className="text-xs font-bold text-error flex items-center gap-1">
-                        <span className="material-symbols-outlined text-[16px]">cancel</span>
-                        <span>Failed Test Cases ({submission.failedTestCases.length})</span>
-                      </h4>
-                      {submission.failedTestCases.map((ftc, idx) => (
-                        <div
-                          key={idx}
-                          className="p-3.5 rounded-xl bg-error-container/20 border border-error/30 text-xs font-mono space-y-1.5"
-                        >
-                          <div className="flex items-center justify-between text-text-main font-bold">
-                            <span>Test Case #{ftc.testCaseNumber || idx + 1}</span>
-                            <span className="text-[10px] text-error font-sans uppercase">Wrong Answer</span>
-                          </div>
-                          <div>
-                            <span className="text-text-muted">Input: </span>
-                            <span className="text-text-main bg-surface px-1.5 py-0.5 rounded border border-outline-variant/20">
-                              {ftc.input}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-text-muted">Expected: </span>
-                            <span className="text-emerald-700 bg-surface px-1.5 py-0.5 rounded border border-outline-variant/20 font-bold">
-                              {ftc.expectedOutput}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-text-muted">Student Output: </span>
-                            <span className="text-error bg-surface px-1.5 py-0.5 rounded border border-outline-variant/20 font-bold">
-                              {ftc.studentOutput}
-                            </span>
-                          </div>
-                          {ftc.diffExplanation && (
-                            <p className="text-[11px] text-text-muted font-sans italic pt-1">
-                              Note: {ftc.diffExplanation}
-                            </p>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
-                      <span className="material-symbols-outlined text-emerald-600 text-lg">
-                        verified
-                      </span>
-                      <span>All evaluated automated test assertions completed successfully without runtime errors.</span>
-                    </div>
-                  )}
                 </Card>
               )}
             </div>
@@ -667,7 +659,7 @@ export default function TAGradingClient() {
                     rows={4}
                     value={remarks}
                     onChange={(e) => setRemarks(e.target.value)}
-                    placeholder="Enter grading feedback, code critique, or notes for Prof. Vance..."
+                    placeholder="Enter grading feedback, code critique, or notes for the Professor..."
                     className="w-full p-3 bg-surface border border-outline-variant/40 rounded-xl text-xs text-text-main placeholder:text-text-muted/40 outline-none focus:ring-2 focus:ring-primary/20 resize-none shadow-2xs leading-relaxed"
                   />
                 </div>
@@ -686,7 +678,7 @@ export default function TAGradingClient() {
                         className="text-left text-[11px] text-text-muted hover:text-primary hover:bg-primary/5 p-1.5 rounded-lg transition-colors border border-outline-variant/10 truncate"
                         title={snippet}
                       >
-                        • {snippet}
+                        - {snippet}
                       </button>
                     ))}
                   </div>

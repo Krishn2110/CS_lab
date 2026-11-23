@@ -1,30 +1,63 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { CourseCard } from '@/components/courses/CourseCard';
-import { courseService } from '@/lib/services/courseService';
 import { LoadingState, EmptyState } from '@/components/ui/States';
 
 export default function StudentCoursesPage() {
+  const router = useRouter();
   const [courses, setCourses] = useState([]);
   const [search, setSearch] = useState('');
   const [courseTypeFilter, setCourseTypeFilter] = useState('ALL'); // 'ALL' | 'MAJOR' | 'MINOR'
   const [isLoading, setIsLoading] = useState(true);
 
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
+
   useEffect(() => {
-    async function loadCourses() {
+    async function fetchCourses() {
       try {
-        const list = await courseService.getAllCourses();
-        setCourses(list);
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/student/courses.php`, {
+          headers: getAuthHeaders()
+        });
+
+        if (res.status === 401 || res.status === 403) {
+          router.push('/login');
+          return;
+        }
+
+        const textResponse = await res.text();
+        let result;
+        try {
+          result = JSON.parse(textResponse);
+        } catch (e) {
+          console.error("CRITICAL PHP ERROR:", textResponse);
+          alert("The server encountered an error loading your courses.");
+          setIsLoading(false);
+          return;
+        }
+
+        if (result.status === 'success') {
+          setCourses(result.data || []);
+        } else {
+          console.error(result.message);
+        }
       } catch (e) {
         console.error('Failed to load courses', e);
       } finally {
         setIsLoading(false);
       }
     }
-    loadCourses();
-  }, []);
+    fetchCourses();
+  }, [router]);
 
   const filtered = courses.filter((c) => {
     if (courseTypeFilter === 'MAJOR' && c.courseType === 'MINOR') return false;

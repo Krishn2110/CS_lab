@@ -2,51 +2,75 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { TARoleGuard } from '@/components/ta/layout/TARoleGuard';
 import { TAAppShell } from '@/components/ta/layout/TAAppShell';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { LoadingState } from '@/components/ui/States';
-import { courseService } from '@/lib/services/courseService';
-import { assignmentService } from '@/lib/services/assignmentService';
-import { submissionService } from '@/lib/services/submissionService';
-import { regradeService } from '@/lib/services/regradeService';
-import { CURRENT_TA } from '@/lib/mock-data/users';
 
 export default function TADashboardPage() {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [courses, setCourses] = useState([]);
-  const [assignments, setAssignments] = useState([]);
   const [taSubmissions, setTaSubmissions] = useState([]);
   const [regrades, setRegrades] = useState([]);
+  
+  // Extract TA info from session
+  const [taProfile, setTaProfile] = useState({ name: 'TA', department: 'Computer Science' });
+
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
 
   useEffect(() => {
+    // 1. Get TA Profile from localStorage
+    const userStr = localStorage.getItem('user');
+    if (userStr) {
+      try {
+        const user = JSON.parse(userStr);
+        setTaProfile({ name: user.name, department: user.department || 'Computer Science' });
+      } catch (e) {
+        console.error("Failed to parse TA profile from storage.");
+      }
+    }
+
+    // 2. Fetch Dashboard Data
     async function loadData() {
       try {
-        const [cList, aList, sList, rList] = await Promise.all([
-          courseService.getAllCourses(),
-          assignmentService.getAllAssignments(),
-          submissionService.getSubmissionsForTA(
-            `${CURRENT_TA.name} (TA)`,
-            CURRENT_TA.assignedCourses
-          ),
-          regradeService.getAllRegradeRequests(),
-        ]);
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/ta/dashboard.php`, {
+          headers: getAuthHeaders()
+        });
 
-        const assignedCourses = cList.filter((c) =>
-          CURRENT_TA.assignedCourses.includes(c.code)
-        );
+        if (res.status === 401 || res.status === 403) {
+          router.push('/login');
+          return;
+        }
 
-        setCourses(assignedCourses);
-        setAssignments(aList);
-        setTaSubmissions(sList);
+        const textResponse = await res.text();
+        let result;
+        try {
+          result = JSON.parse(textResponse);
+        } catch (e) {
+          console.error("CRITICAL PHP ERROR:", textResponse);
+          alert("The server encountered an error loading the TA dashboard.");
+          setLoading(false);
+          return;
+        }
 
-        // Filter regrades related to TA's courses
-        const relevantRegrades = rList.filter((r) =>
-          CURRENT_TA.assignedCourses.includes(r.courseCode)
-        );
-        setRegrades(relevantRegrades);
+        if (result.status === 'success') {
+          setCourses(result.data.courses || []);
+          setTaSubmissions(result.data.submissions || []);
+          setRegrades(result.data.regrades || []);
+        } else {
+          console.error(result.message);
+        }
       } catch (err) {
         console.error('Failed to load TA dashboard data', err);
       } finally {
@@ -54,7 +78,7 @@ export default function TADashboardPage() {
       }
     }
     loadData();
-  }, []);
+  }, [router]);
 
   if (loading) {
     return (
@@ -84,7 +108,7 @@ export default function TADashboardPage() {
     <TARoleGuard>
       <TAAppShell
         title="Teaching Assistant Console"
-        subtitle={`Welcome, ${CURRENT_TA.name} • ${CURRENT_TA.department}`}
+        subtitle={`Welcome, ${taProfile.name} • ${taProfile.department}`}
         actions={
           <Link href="/ta/grading">
             <Button size="sm" variant="primary" icon="fact_check">
@@ -110,7 +134,7 @@ export default function TADashboardPage() {
                   Welcome to your Lab Grading Workbench
                 </h2>
                 <p className="text-xs sm:text-sm text-text-muted">
-                  You are assigned to assist <strong className="text-text-main">CS301 (Data Structures)</strong> and <strong className="text-text-main">CS405 (Operating Systems)</strong>.
+                  You are assigned to assist <strong className="text-text-main">{courses.map(c => c.code).join(', ') || 'No Courses'}</strong>.
                   Review student submissions, inspect telemetry test cases, and submit scores for faculty sign-off.
                 </p>
               </div>
@@ -170,7 +194,7 @@ export default function TADashboardPage() {
                 <span className="text-[11px] text-text-muted font-medium">graded</span>
               </div>
               <p className="text-[11px] text-text-muted mt-2 border-t border-outline-variant/20 pt-2">
-                Scores awaiting Prof. Vance release
+                Scores awaiting Professor release
               </p>
             </Card>
 
@@ -211,8 +235,8 @@ export default function TADashboardPage() {
                 </span>
                 <span className="text-[11px] text-text-muted font-medium">sections</span>
               </div>
-              <p className="text-[11px] text-text-muted mt-2 border-t border-outline-variant/20 pt-2">
-                CS301 &amp; CS405
+              <p className="text-[11px] text-text-muted mt-2 border-t border-outline-variant/20 pt-2 truncate max-w-full">
+                {courses.map(c => c.code).join(' & ') || 'None assigned'}
               </p>
             </Card>
           </div>
@@ -296,14 +320,14 @@ export default function TADashboardPage() {
                         {/* Student Info */}
                         <div className="flex items-center gap-2 p-2 rounded-xl bg-surface-container-low/60 border border-outline-variant/20">
                           <div className="w-7 h-7 rounded-full bg-primary-container text-on-primary-container font-bold text-xs flex items-center justify-center shrink-0">
-                            {(sub.studentName || 'S')[0]}
+                            {(sub.studentName || 'S')[0].toUpperCase()}
                           </div>
                           <div className="flex flex-col min-w-0">
                             <span className="text-xs font-semibold text-text-main truncate">
                               {sub.studentName}
                             </span>
                             <span className="text-[10px] text-text-muted font-mono truncate">
-                              {sub.language} • {sub.submittedAt}
+                              {sub.submittedAt}
                             </span>
                           </div>
                         </div>
@@ -315,7 +339,7 @@ export default function TADashboardPage() {
                               info
                             </span>
                             <div className="min-w-0">
-                              <span className="font-bold">Prof. Vance Note: </span>
+                              <span className="font-bold">Prof. Note: </span>
                               <span className="italic">{sub.recheckNote}</span>
                             </div>
                           </div>
@@ -360,77 +384,83 @@ export default function TADashboardPage() {
             <h3 className="font-display font-bold text-base sm:text-lg text-text-main">
               Your Assigned Course Sections
             </h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {courses.map((course) => {
-                const courseSubs = taSubmissions.filter((s) => s.courseCode === course.code);
-                const coursePending = courseSubs.filter(
-                  (s) => s.status === 'PENDING' || Boolean(s.recheckNote)
-                );
+            {courses.length === 0 ? (
+              <Card className="p-8 text-center text-text-muted">
+                You are not currently assigned to assist with any active courses.
+              </Card>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {courses.map((course) => {
+                  const courseSubs = taSubmissions.filter((s) => s.courseCode === course.code);
+                  const coursePending = courseSubs.filter(
+                    (s) => s.status === 'PENDING' || Boolean(s.recheckNote)
+                  );
 
-                return (
-                  <Card
-                    key={course.id}
-                    className="p-5 flex flex-col justify-between border-outline-variant/30 hover:border-primary/40 transition-all bg-surface"
-                  >
-                    <div className="flex flex-col gap-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <div className="flex items-center gap-2 mb-1">
-                            <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-primary-container text-on-primary-container">
-                              {course.code}
+                  return (
+                    <Card
+                      key={course.id}
+                      className="p-5 flex flex-col justify-between border-outline-variant/30 hover:border-primary/40 transition-all bg-surface"
+                    >
+                      <div className="flex flex-col gap-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <div className="flex items-center gap-2 mb-1">
+                              <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-primary-container text-on-primary-container">
+                                {course.code}
+                              </span>
+                              <span className="text-xs text-text-muted font-medium">
+                                {course.term}
+                              </span>
+                            </div>
+                            <h4 className="font-bold text-base text-text-main">
+                              {course.title}
+                            </h4>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="text-xs font-bold text-primary block">
+                              Lead: {course.instructor}
                             </span>
-                            <span className="text-xs text-text-muted font-medium">
-                              {course.term}
+                            <span className="text-[11px] text-text-muted">
+                              {course.enrolledCount} Students Enrolled
                             </span>
                           </div>
-                          <h4 className="font-bold text-base text-text-main">
-                            {course.title}
-                          </h4>
                         </div>
-                        <div className="text-right shrink-0">
-                          <span className="text-xs font-bold text-primary block">
-                            Lead: {course.instructor}
-                          </span>
-                          <span className="text-[11px] text-text-muted">
-                            {course.enrolledCount} Students Enrolled
-                          </span>
+
+                        <p className="text-xs text-text-muted line-clamp-2">
+                          {course.description}
+                        </p>
+
+                        <div className="grid grid-cols-3 gap-2 p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20 text-center text-xs">
+                          <div>
+                            <span className="text-text-muted block text-[10px]">Total Subs</span>
+                            <span className="font-bold text-text-main">{courseSubs.length}</span>
+                          </div>
+                          <div>
+                            <span className="text-text-muted block text-[10px]">Needs Review</span>
+                            <span className="font-bold text-amber-700">{coursePending.length}</span>
+                          </div>
+                          <div>
+                            <span className="text-text-muted block text-[10px]">Total Labs</span>
+                            <span className="font-bold text-primary">{course.totalLabs}</span>
+                          </div>
                         </div>
                       </div>
 
-                      <p className="text-xs text-text-muted line-clamp-2">
-                        {course.description}
-                      </p>
-
-                      <div className="grid grid-cols-3 gap-2 p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/20 text-center text-xs">
-                        <div>
-                          <span className="text-text-muted block text-[10px]">Total Subs</span>
-                          <span className="font-bold text-text-main">{courseSubs.length}</span>
-                        </div>
-                        <div>
-                          <span className="text-text-muted block text-[10px]">Needs Review</span>
-                          <span className="font-bold text-amber-700">{coursePending.length}</span>
-                        </div>
-                        <div>
-                          <span className="text-text-muted block text-[10px]">Avg Grade</span>
-                          <span className="font-bold text-primary">{course.currentAverageGrade}%</span>
-                        </div>
+                      <div className="mt-4 pt-3 border-t border-outline-variant/20 flex items-center justify-between">
+                        <span className="text-xs text-text-muted font-medium">
+                          Active Course Assignment
+                        </span>
+                        <Link href={`/ta/grading?courseId=${course.id}`}>
+                          <Button size="sm" variant="secondary" icon="filter_list">
+                            Filter Submissions
+                          </Button>
+                        </Link>
                       </div>
-                    </div>
-
-                    <div className="mt-4 pt-3 border-t border-outline-variant/20 flex items-center justify-between">
-                      <span className="text-xs text-text-muted font-medium">
-                        Lab progress: {course.completedLabs}/{course.totalLabs} labs
-                      </span>
-                      <Link href={`/ta/grading?courseId=${course.id}`}>
-                        <Button size="sm" variant="secondary" icon="filter_list">
-                          Filter Submissions
-                        </Button>
-                      </Link>
-                    </div>
-                  </Card>
-                );
-              })}
-            </div>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Section: Recently Evaluated Submissions */}
@@ -475,7 +505,7 @@ export default function TADashboardPage() {
                           <td className="py-3.5 px-4 font-semibold text-text-main">
                             <div className="flex items-center gap-2">
                               <div className="w-7 h-7 rounded-full bg-surface-container-high text-primary font-bold text-xs flex items-center justify-center shrink-0">
-                                {(sub.studentName || 'S')[0]}
+                                {(sub.studentName || 'S')[0].toUpperCase()}
                               </div>
                               <div>
                                 <span className="block font-medium">{sub.studentName}</span>
@@ -496,7 +526,7 @@ export default function TADashboardPage() {
                             {sub.status === 'GRADED_PENDING_APPROVAL' ? (
                               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300">
                                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" />
-                                <span>Awaiting Prof Vance</span>
+                                <span>Awaiting Prof Sign-off</span>
                               </span>
                             ) : sub.status === 'VISIBLE_TO_STUDENT' ? (
                               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-300">

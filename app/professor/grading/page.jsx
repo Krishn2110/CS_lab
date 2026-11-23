@@ -2,69 +2,112 @@
 
 import React, { useEffect, useState, Suspense } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useSearchParams, useRouter } from 'next/navigation';
 import { ProfessorRoleGuard } from '@/components/professor/layout/ProfessorRoleGuard';
 import { ProfessorAppShell } from '@/components/professor/layout/ProfessorAppShell';
 import { Card } from '@/components/ui/Card';
-import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { LoadingState } from '@/components/ui/States';
-import { submissionService } from '@/lib/services/submissionService';
-import { courseService } from '@/lib/services/courseService';
-import { AVAILABLE_TAS } from '@/lib/mock-data/users';
 
 function ProfessorGradingContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const initialAssignmentId = searchParams.get('assignmentId') || 'ALL';
 
   const [loading, setLoading] = useState(true);
   const [submissions, setSubmissions] = useState([]);
   const [courses, setCourses] = useState([]);
+  const [availableTAs, setAvailableTAs] = useState([]); // Dynamic TA list
   const [selectedCourse, setSelectedCourse] = useState('ALL');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [search, setSearch] = useState('');
   const [toastMsg, setToastMsg] = useState('');
 
-  const handleAssignTA = async (subId, taName) => {
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
+
+  const fetchGradingData = async () => {
     try {
-      await submissionService.assignTAGrader(subId, taName);
-      setSubmissions((prev) =>
-        prev.map((s) => (s.id === subId ? { ...s, gradedBy: taName } : s))
-      );
-      setToastMsg(`Assigned grading for submission to ${taName}`);
-      setTimeout(() => setToastMsg(''), 3000);
+      const [gradeRes, courseRes] = await Promise.all([
+        fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/grading.php`, { headers: getAuthHeaders() }),
+        fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/courses.php`, { headers: getAuthHeaders() })
+      ]);
+
+      if (gradeRes.status === 401 || gradeRes.status === 403) {
+        router.push('/login');
+        return;
+      }
+
+      // Safe JSON Parsing for Grading Data
+      const gradeText = await gradeRes.text();
+      const gradeResult = JSON.parse(gradeText);
+      if (gradeResult.status === 'success') {
+        setSubmissions(gradeResult.data.submissions || []);
+        setAvailableTAs(gradeResult.data.availableTAs || []);
+      }
+
+      // Safe JSON Parsing for Course Filter Dropdown
+      const courseText = await courseRes.text();
+      const courseResult = JSON.parse(courseText);
+      if (courseResult.status === 'success') {
+        setCourses(courseResult.data.courses || []);
+      }
+    } catch (err) {
+      console.error('Failed to load grading submissions', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchGradingData();
+  }, [router]);
+
+  const handleAssignTA = async (subId, taId) => {
+    if (!taId || taId === 'Auto Grader') return; // Cannot explicitly assign Auto Grader via API
+
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/grading.php?action=assign_ta`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ submission_id: subId, ta_id: parseInt(taId) })
+      });
+      const data = await res.json();
+      
+      if (data.status === 'success') {
+        const taName = availableTAs.find(t => t.id.toString() === taId)?.name || 'TA';
+        setSubmissions((prev) => prev.map((s) => (s.id === subId ? { ...s, gradedBy: taName } : s)));
+        setToastMsg(`Assigned grading for submission to ${taName}`);
+        setTimeout(() => setToastMsg(''), 3000);
+      } else {
+        alert(data.message);
+      }
     } catch (err) {
       console.error('Failed to assign TA', err);
     }
   };
 
-  useEffect(() => {
-    async function loadData() {
-      try {
-        const [subs, cList] = await Promise.all([
-          submissionService.getAllSubmissions(),
-          courseService.getAllCourses(),
-        ]);
-        setSubmissions(subs);
-        setCourses(cList);
-      } catch (err) {
-        console.error('Failed to load grading submissions', err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadData();
-  }, []);
-
   const handleApprove = async (subId) => {
     try {
-      const updated = await submissionService.approveSubmission(subId);
-      setSubmissions((prev) =>
-        prev.map((s) => (s.id === subId ? { ...s, status: 'VISIBLE_TO_STUDENT' } : s))
-      );
-      setToastMsg('Grade approved and made visible to student!');
-      setTimeout(() => setToastMsg(''), 3000);
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/grading.php?action=approve`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ submission_id: subId })
+      });
+      const data = await res.json();
+
+      if (data.status === 'success') {
+        setSubmissions((prev) => prev.map((s) => (s.id === subId ? { ...s, status: 'VISIBLE_TO_STUDENT' } : s)));
+        setToastMsg('Grade approved and made visible to student!');
+        setTimeout(() => setToastMsg(''), 3000);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -72,12 +115,21 @@ function ProfessorGradingContent() {
 
   const handleAutoGrade = async (subId) => {
     try {
-      const updated = await submissionService.autoGradeSubmission(subId, false);
-      setSubmissions((prev) =>
-        prev.map((s) => (s.id === subId ? updated : s))
-      );
-      setToastMsg(`Submission auto-graded: ${updated.marksAwarded}/${updated.maxMarks || 100} awarded based on test telemetry.`);
-      setTimeout(() => setToastMsg(''), 3500);
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/grading.php?action=auto_grade`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ submission_id: subId })
+      });
+      const data = await res.json();
+
+      if (data.status === 'success') {
+        const { marks_awarded, max_marks } = data.data;
+        setSubmissions((prev) =>
+          prev.map((s) => (s.id === subId ? { ...s, marksAwarded: marks_awarded, status: 'GRADED_PENDING_APPROVAL', gradingMethod: 'AUTOMATIC' } : s))
+        );
+        setToastMsg(`Submission auto-graded: ${marks_awarded}/${max_marks} awarded based on test telemetry.`);
+        setTimeout(() => setToastMsg(''), 3500);
+      }
     } catch (err) {
       console.error('Failed to auto-grade submission', err);
     }
@@ -85,11 +137,18 @@ function ProfessorGradingContent() {
 
   const handleBatchAutoGrade = async () => {
     try {
-      const res = await submissionService.batchAutoGradePending(selectedCourse);
-      const updatedSubs = await submissionService.getAllSubmissions();
-      setSubmissions(updatedSubs);
-      setToastMsg(`Batch auto-grader evaluated ${res.evaluatedCount} submissions successfully!`);
-      setTimeout(() => setToastMsg(''), 4000);
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/grading.php?action=batch_auto_grade`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ course_id: selectedCourse })
+      });
+      const data = await res.json();
+
+      if (data.status === 'success') {
+        await fetchGradingData(); // Refresh UI to get new grades
+        setToastMsg(`Batch auto-grader evaluated ${data.data.evaluatedCount} submissions successfully!`);
+        setTimeout(() => setToastMsg(''), 4000);
+      }
     } catch (err) {
       console.error('Failed batch auto-grade', err);
     }
@@ -97,20 +156,25 @@ function ProfessorGradingContent() {
 
   const handleBatchApprove = async () => {
     try {
-      const res = await submissionService.batchApprovePending(selectedCourse);
-      setSubmissions((prev) =>
-        prev.map((s) => {
-          if (
-            s.status === 'GRADED_PENDING_APPROVAL' &&
-            (selectedCourse === 'ALL' || s.courseId === selectedCourse)
-          ) {
-            return { ...s, status: 'VISIBLE_TO_STUDENT' };
-          }
-          return s;
-        })
-      );
-      setToastMsg(`Successfully released ${res.count} student grades!`);
-      setTimeout(() => setToastMsg(''), 3500);
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/profeshor/grading.php?action=batch_approve`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ course_id: selectedCourse })
+      });
+      const data = await res.json();
+
+      if (data.status === 'success') {
+        setSubmissions((prev) =>
+          prev.map((s) => {
+            if (s.status === 'GRADED_PENDING_APPROVAL' && (selectedCourse === 'ALL' || s.courseId.toString() === selectedCourse)) {
+              return { ...s, status: 'VISIBLE_TO_STUDENT' };
+            }
+            return s;
+          })
+        );
+        setToastMsg(`Successfully released ${data.data.count} student grades!`);
+        setTimeout(() => setToastMsg(''), 3500);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -127,8 +191,8 @@ function ProfessorGradingContent() {
   }
 
   const filtered = submissions.filter((s) => {
-    if (selectedCourse !== 'ALL' && s.courseId !== selectedCourse) return false;
-    if (initialAssignmentId !== 'ALL' && s.assignmentId !== initialAssignmentId) return false;
+    if (selectedCourse !== 'ALL' && s.courseId.toString() !== selectedCourse) return false;
+    if (initialAssignmentId !== 'ALL' && s.assignmentId.toString() !== initialAssignmentId) return false;
     if (selectedStatus !== 'ALL' && s.status !== selectedStatus) return false;
     if (search) {
       const q = search.toLowerCase();
@@ -255,7 +319,7 @@ function ProfessorGradingContent() {
               >
                 <option value="ALL">All Courses</option>
                 {courses.map((c) => (
-                  <option key={c.id} value={c.id}>
+                  <option key={c.id} value={c.id.toString()}>
                     {c.code}
                   </option>
                 ))}
@@ -314,7 +378,6 @@ function ProfessorGradingContent() {
                       const marksAwarded = sub.marksAwarded;
                       const hasMarks = marksAwarded !== null && marksAwarded !== undefined;
 
-                      // Get student initials
                       const initials = (sub.studentName || 'Student')
                         .split(' ')
                         .map((n) => n[0])
@@ -384,16 +447,6 @@ function ProfessorGradingContent() {
                                 </span>
                                 <span className="text-[11px] text-text-muted">Passed</span>
                               </div>
-                              {sub.hiddenTestsTotal !== undefined && (
-                                <span className="text-[10px] text-text-muted flex items-center gap-1">
-                                  <span className="material-symbols-outlined text-[12px] text-primary/70">
-                                    lock
-                                  </span>
-                                  <span>
-                                    {sub.hiddenTestsPassed}/{sub.hiddenTestsTotal} hidden passed
-                                  </span>
-                                </span>
-                              )}
                             </div>
                           </td>
 
@@ -441,14 +494,14 @@ function ProfessorGradingContent() {
                           {/* Graded By / TA */}
                           <td className="py-4 px-4 text-text-muted">
                             <select
-                              value={sub.gradedBy || 'Auto Grader'}
+                              value={sub.gradedBy ? (availableTAs.find(t => t.name === sub.gradedBy)?.id || 'Auto Grader') : 'Auto Grader'}
                               onChange={(e) => handleAssignTA(sub.id, e.target.value)}
                               className="px-2.5 py-1 bg-surface border border-outline-variant/40 rounded-lg text-xs font-semibold text-text-main outline-none focus:ring-1 focus:ring-primary cursor-pointer max-w-[140px] truncate shadow-xs"
                               title="Assign a TA of your choice for this submission"
                             >
-                              <option value="Auto Grader">Auto Grader</option>
-                              {AVAILABLE_TAS.map((ta) => (
-                                <option key={ta.id} value={ta.name}>
+                              <option value="Auto Grader">{sub.gradedBy || 'Auto Grader'}</option>
+                              {availableTAs.map((ta) => (
+                                <option key={ta.id} value={ta.id.toString()}>
                                   {ta.name}
                                 </option>
                               ))}

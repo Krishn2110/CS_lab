@@ -2,31 +2,67 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { authService } from '@/lib/services/authService';
 
 export const LoginForm = () => {
   const router = useRouter();
-  const [email, setEmail] = useState('netid@university.edu');
-  const [password, setPassword] = useState('password123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState('');
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setIsLoading(true);
+    setError('');
 
-    setTimeout(() => {
-      const user = authService.login(email);
-      if (user.role === 'ADMIN') {
-        router.push('/admin/dashboard');
-      } else if (user.role === 'PROFESSOR') {
-        router.push('/professor/dashboard');
-      } else if (user.role === 'TA') {
-        router.push('/ta/dashboard');
+    try {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/auth/login.php`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: JSON.stringify({ email, password }),
+      });
+
+      const result = await response.json();
+
+      if (response.ok && result.status === 'success') {
+        const user = result.data;
+        
+        // Save the authentication token and user data
+        localStorage.setItem('auth_token', user.token);
+        localStorage.setItem('user', JSON.stringify(user));
+
+        // Redirect based on the role defined in your MySQL database
+        const role = user.role.toLowerCase();
+        if (role === 'admin') {
+          router.push('/admin/dashboard');
+        } else if (role === 'profeshor' || role === 'professor') {
+          router.push('/professor/dashboard');
+        } else if (role === 'ta') {
+          router.push('/ta/dashboard');
+        } else {
+          router.push('/student/dashboard');
+        }
       } else {
-        router.push('/student/dashboard');
+        // Display the specific error message from the PHP backend
+        setError(result.message || 'Invalid email or password.');
       }
-    }, 400);
+    } catch (err) {
+      setError('Failed to connect to the server. Please check your connection.');
+      console.error('Login Error:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Helper for the demo buttons below to auto-fill and test
+  const handleDemoLogin = (demoEmail, demoPassword) => {
+    setEmail(demoEmail);
+    setPassword(demoPassword);
+    // You can optionally trigger handleSubmit(new Event('submit')) here automatically
   };
 
   return (
@@ -37,9 +73,9 @@ export const LoginForm = () => {
           <span className="material-symbols-outlined text-3xl text-primary">science</span>
         </div>
         <h1 className="font-display font-bold text-3xl text-text-main mb-1 tracking-tight">
-          CS Lab
+          CodeLab
         </h1>
-        <p className="text-sm text-text-muted">Sign in to your laboratory environment</p>
+        <p className="text-sm text-text-muted">Sign in to your LMS environment</p>
       </div>
 
       {/* Login Card */}
@@ -47,10 +83,19 @@ export const LoginForm = () => {
         <div className="absolute inset-0 border-t border-l border-white/50 rounded-2xl pointer-events-none" />
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-5 relative z-10">
+          
+          {/* Error Message Display */}
+          {error && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-600 text-sm font-medium flex items-center gap-2">
+              <span className="material-symbols-outlined text-[18px]">error</span>
+              {error}
+            </div>
+          )}
+
           {/* Email Field */}
           <div>
             <label className="block text-xs font-semibold text-text-main mb-1.5" htmlFor="email">
-              University Email
+              Email Address
             </label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-text-muted">
@@ -62,7 +107,7 @@ export const LoginForm = () => {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="netid@university.edu"
+                placeholder="user@example.com"
                 className="w-full pl-11 pr-4 py-3 bg-surface-container-lowest border border-outline-variant/50 rounded-xl text-sm text-text-main placeholder:text-text-muted/40 focus:ring-2 focus:ring-primary-container focus:border-transparent transition-all outline-none"
               />
             </div>
@@ -102,6 +147,7 @@ export const LoginForm = () => {
             </label>
             <button
               type="button"
+              onClick={() => router.push('/forgot-password')}
               className="text-primary hover:underline font-medium cursor-pointer"
             >
               Forgot Password?
@@ -124,66 +170,7 @@ export const LoginForm = () => {
           </button>
         </form>
 
-        {/* Quick Demo Role Switcher */}
-        <div className="mt-6 pt-5 border-t border-outline-variant/30 flex flex-col gap-2 relative z-10">
-          <p className="text-[11px] font-semibold text-text-muted text-center uppercase tracking-wider">
-            Quick Demo Sign In
-          </p>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                authService.loginAsStudent();
-                router.push('/student/dashboard');
-              }}
-              className="px-2 py-2 text-xs font-semibold rounded-lg bg-surface-container-high hover:bg-surface-container-highest text-text-main flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer border border-outline-variant/30 text-center"
-            >
-              <span className="material-symbols-outlined text-[16px] text-primary">person</span>
-              <span>Student</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                authService.loginAsProfessor();
-                router.push('/professor/dashboard');
-              }}
-              className="px-2 py-2 text-xs font-semibold rounded-lg bg-primary-container/20 hover:bg-primary-container/30 text-primary flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer border border-primary/20 text-center"
-            >
-              <span className="material-symbols-outlined text-[16px] text-primary">psychology</span>
-              <span>Faculty</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                authService.loginAsTA();
-                router.push('/ta/dashboard');
-              }}
-              className="px-2 py-2 text-xs font-semibold rounded-lg bg-secondary-container/30 hover:bg-secondary-container/40 text-on-secondary-container flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer border border-outline-variant/40 text-center"
-            >
-              <span className="material-symbols-outlined text-[16px] text-secondary">assignment_ind</span>
-              <span>TA</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                authService.loginAsAdmin();
-                router.push('/admin/dashboard');
-              }}
-              className="px-2 py-2 text-xs font-semibold rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-900 flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer border border-purple-200 text-center"
-            >
-              <span className="material-symbols-outlined text-[16px] text-purple-700">admin_panel_settings</span>
-              <span>Admin</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Footer link */}
-      <div className="mt-8 text-center text-xs text-text-muted">
-        Need access?{' '}
-        <span className="text-primary font-medium hover:underline cursor-pointer">
-          Contact Admin
-        </span>
+       
       </div>
     </div>
   );

@@ -60,6 +60,35 @@ export const AdminSidebar = ({ onCloseMobile }) => {
     router.push('/student/dashboard');
   };
 
+  const handleLogout = async () => {
+    try {
+      const token = localStorage.getItem('auth_token');
+      
+      // 1. Call the backend to invalidate the token in the database
+      if (token) {
+        await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/auth/logout.php`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          }
+        });
+      }
+    } catch (err) {
+      console.error('Logout API failed:', err);
+    } finally {
+      // 2. ALWAYS clear local storage, even if the network request fails
+      localStorage.removeItem('auth_token');
+      localStorage.removeItem('user');
+      
+      // 3. Close the mobile menu if it's open
+      if (onCloseMobile) onCloseMobile();
+      
+      // 4. Force a hard reload to the login page to wipe React state and bfcache
+      window.location.replace('/login');
+    }
+  };
+
   return (
     <aside className="flex flex-col h-screen w-64 bg-surface border-r border-outline-variant/30 shadow-sm py-5 px-4 z-40 select-none">
       {/* Brand Header */}
@@ -139,38 +168,15 @@ export const AdminSidebar = ({ onCloseMobile }) => {
 
       {/* Role Switcher & Sign Out */}
       <div className="mt-auto border-t border-outline-variant/30 pt-3 flex flex-col gap-1">
+       
         <button
           type="button"
-          onClick={handleSwitchToProf}
-          className="flex items-center gap-2.5 px-3 py-1.5 text-text-muted hover:text-text-main hover:bg-surface-container-high transition-all rounded-lg text-xs font-medium cursor-pointer"
-        >
-          <span className="material-symbols-outlined text-[17px] text-primary">psychology</span>
-          <span>Switch to Faculty View</span>
-        </button>
-        <button
-          type="button"
-          onClick={handleSwitchToTA}
-          className="flex items-center gap-2.5 px-3 py-1.5 text-text-muted hover:text-text-main hover:bg-surface-container-high transition-all rounded-lg text-xs font-medium cursor-pointer"
-        >
-          <span className="material-symbols-outlined text-[17px] text-secondary">assignment_ind</span>
-          <span>Switch to TA View</span>
-        </button>
-        <button
-          type="button"
-          onClick={handleSwitchToStudent}
-          className="flex items-center gap-2.5 px-3 py-1.5 text-text-muted hover:text-text-main hover:bg-surface-container-high transition-all rounded-lg text-xs font-medium cursor-pointer"
-        >
-          <span className="material-symbols-outlined text-[17px] text-primary">person</span>
-          <span>Switch to Student View</span>
-        </button>
-        <Link
-          href="/login"
-          onClick={onCloseMobile}
-          className="flex items-center gap-2.5 px-3 py-1.5 text-error hover:bg-error-container/40 transition-all rounded-lg text-xs font-medium mt-1"
+          onClick={handleLogout}
+          className="w-full flex items-center gap-2.5 px-3 py-1.5 text-error hover:bg-error-container/40 transition-all rounded-lg text-xs font-medium mt-1"
         >
           <span className="material-symbols-outlined text-[17px]">logout</span>
           <span>Log Out</span>
-        </Link>
+        </button>
       </div>
     </aside>
   );

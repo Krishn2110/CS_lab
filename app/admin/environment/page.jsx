@@ -1,24 +1,46 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { AdminRoleGuard } from '@/components/admin/layout/AdminRoleGuard';
 import { AdminAppShell } from '@/components/admin/layout/AdminAppShell';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { LoadingState } from '@/components/ui/States';
-import { adminService } from '@/lib/services/adminService';
 
 export default function AdminEnvironmentPage() {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [config, setConfig] = useState(null);
   const [saving, setSaving] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
 
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem('auth_token');
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': `Bearer ${token}`
+    };
+  };
+
   useEffect(() => {
     async function loadConfig() {
       try {
-        const env = await adminService.getEnvironmentConfig();
-        setConfig(env);
+        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/admin/environment.php`, {
+          method: 'GET',
+          headers: getAuthHeaders()
+        });
+
+        if (response.status === 401 || response.status === 403) {
+          router.push('/login');
+          return;
+        }
+
+        const result = await response.json();
+        if (result.status === 'success') {
+          setConfig(result.data);
+        }
       } catch (err) {
         console.error('Failed to load env config', err);
       } finally {
@@ -26,7 +48,7 @@ export default function AdminEnvironmentPage() {
       }
     }
     loadConfig();
-  }, []);
+  }, [router]);
 
   const handleToggleRuntime = (id) => {
     setConfig((prev) => ({
@@ -49,10 +71,21 @@ export default function AdminEnvironmentPage() {
   const handleSaveAll = async () => {
     setSaving(true);
     try {
-      const updated = await adminService.updateEnvironmentConfig(config);
-      setConfig(updated);
-      setToastMsg('Sandbox policies and compiler quotas updated successfully.');
-      setTimeout(() => setToastMsg(''), 3500);
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/admin/environment.php`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(config)
+      });
+      
+      const result = await response.json();
+      
+      if (result.status === 'success') {
+        setConfig(result.data);
+        setToastMsg('Sandbox policies and compiler quotas updated successfully.');
+        setTimeout(() => setToastMsg(''), 3500);
+      } else {
+        alert(result.message);
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -73,7 +106,7 @@ export default function AdminEnvironmentPage() {
   return (
     <AdminRoleGuard>
       <AdminAppShell
-        title="Lab Environment &amp; Sandbox Config"
+        title="Lab Environment & Sandbox Config"
         subtitle="Configure compiler container sandbox limits, execution timeouts, and global lab policies."
         actions={
           <Button
@@ -133,7 +166,7 @@ export default function AdminEnvironmentPage() {
           <div className="flex flex-col gap-3">
             <div>
               <h3 className="font-display font-bold text-base sm:text-lg text-text-main">
-                Language Compilers &amp; Runtime Engines
+                Language Compilers & Runtime Engines
               </h3>
               <p className="text-xs text-text-muted">
                 Fine-tune isolated process sandbox timeouts and RAM constraints per language
@@ -192,7 +225,7 @@ export default function AdminEnvironmentPage() {
                     <div className="space-y-3 text-xs">
                       <div>
                         <label className="block text-[11px] font-semibold text-text-muted mb-1">
-                          Build &amp; Run Command
+                          Build & Run Command
                         </label>
                         <input
                           type="text"
@@ -258,7 +291,7 @@ export default function AdminEnvironmentPage() {
           <div className="flex flex-col gap-3">
             <div>
               <h3 className="font-display font-bold text-base sm:text-lg text-text-main">
-                Global Security &amp; Laboratory Policies
+                Global Security & Laboratory Policies
               </h3>
               <p className="text-xs text-text-muted">
                 System-wide constraints applied across all student programming laboratories
@@ -346,7 +379,7 @@ export default function AdminEnvironmentPage() {
                     verified_user
                   </span>
                   <span className="text-xs text-text-muted">
-                    Sandbox kernel isolation enforced via Linux namespaces &amp; cgroups v2
+                    Sandbox kernel isolation enforced via Linux namespaces & cgroups v2
                   </span>
                 </div>
                 <Button
